@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Engineering · DECKLY</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body data-page="engineering">
+  <header class="hero compact">
+    <div class="wrap">
+      <nav>
+       <h2 >DECKLY</h2>
+        <div class="nav-links">
+                    <a href="index.html" aria-current="page">Home</a>
+
+          <a href="result.html">Results</a>
+          <a href="engineering.html">Engineering</a>
+
+        </div>
+      </nav>
+      <h1>Engineering</h1>
+      <p>Method, coverage and run details for your last deck.</p>
+    </div>
+  </header>
+
+  <main class="wrap stack">
+    <section id="previous-uploads" class="panel history-picker" aria-label="Open a previous transformed deck">
+      <div aria-hidden="true"></div>
+      <select id="history-select" aria-label="Select a previous deck"><option value="">Loading saved decks…</option></select>
+      <button id="show-history" type="button" disabled>Show breakdown</button>
+      <p id="history-status" class="muted" role="status" aria-live="polite"></p>
+    </section>
+    <section>
+      <h2>Method</h2>
+      <p class="muted">Used by the Home page. Saved in this browser.</p>
+      <fieldset id="methods">
+        <label><input type="radio" name="approach" value="single"> Single prompt <small>baseline, fastest</small></label>
+        <label><input type="radio" name="approach" value="stepwise"> Stepwise <small>baseline, more calls</small></label>
+        <label><input type="radio" name="approach" value="hybrid"> Hybrid <small>proposed</small></label>
+      </fieldset>
+    </section>
+
+    <section>
+      <h2>Engineering breakdown</h2>
+      <p id="empty" class="muted">Select a transformed deck above to view its breakdown.</p>
+      <div id="run-info" hidden>
+        <dl id="meta"></dl>
+        <p id="summary" class="badge"></p>
+        <div id="ledger" aria-label="Every slide unit and whether it was placed"></div>
+        <div id="details"></div>
+        <h3>Question pyramid</h3>
+        <div id="pyramid"></div>
+      </div>
+    </section>
+
+    <section>
+      <h2>Model providers</h2>
+      <p class="muted">Whole-deck calls try Gemini, then Mistral. Small step calls try Groq, then Gemini, then Mistral.</p>
+      <div id="providers" class="chips"><span class="muted">Checking…</span></div>
+    </section>
+  </main>
+  <script src="app.js"></script>
+</body>
+</html>

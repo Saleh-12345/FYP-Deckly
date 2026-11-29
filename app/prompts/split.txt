@@ -1,0 +1,7 @@
+Group the lecture units into coherent sections for a question-led learning outline.
+
+Return JSON only in this shape: {"groups":[{"question":"...","ids":["S1.1"]}]}.
+Each group should ask a useful, specific learning question. Use only supplied IDs and include every ID exactly once. Preserve image OCR text, definitions, and equations; do not invent facts.
+
+Lecture units:
+<<UNITS>>

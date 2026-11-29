@@ -1,0 +1,7 @@
+fastapi
+uvicorn
+python-pptx
+httpx
+python-multipart
+rapidocr
+onnxruntime

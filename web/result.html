@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Your transformed lecture · DECKLY</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body data-page="result">
+  <header class="hero compact">
+    <div class="wrap">
+      <nav>
+        <a class="brand" href="index.html">DECKLY</a>
+        <div class="nav-links">
+          <a href="index.html">Home</a>
+          <a href="result.html" aria-current="page">Results</a>
+          <a href="engineering.html">Engineering</a>
+        </div>
+      </nav>
+      <div class="hero-title-row">
+        <h1>Your lecture, reimagined.</h1>
+      </div>
+      <a class="upload-again" href="index.html">Transform another deck</a>
+     
+    </div>
+  </header>
+
+  <main class="wrap result-wrap">
+     
+    <section id="result-slides" hidden aria-label="Transformed lecture slides">
+      <div id="slide-dots" class="slide-dots" aria-label="Choose a slide"></div>
+      <div class="slide-viewer">
+        <button id="previous-slide" class="slide-nav-arrow previous" type="button" aria-label="Previous slide">&#8592;</button>
+        <article class="slide-card" aria-live="polite">
+          <p id="slide-topic" class="slide-topic"></p>
+          <p id="slide-subtopic" class="slide-subtopic"></p>
+          <h3 id="slide-title"></h3>
+          <div id="slide-content" class="slide-content"></div>
+        </article>
+        <button id="next-slide" class="slide-nav-arrow next" type="button" aria-label="Next slide">&#8594;</button>
+      </div>
+    </section>
+  </main>
+  <script src="app.js"></script>
+</body>
+</html>

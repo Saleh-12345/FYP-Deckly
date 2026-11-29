@@ -1,0 +1,9 @@
+Assign each missing lecture unit to the most relevant existing question from the list.
+
+Return JSON only as an object whose keys are supplied unit IDs and whose values exactly match one question from the existing question list. Include every supplied unit ID once. Do not create new questions or IDs.
+
+Existing questions:
+<<QUESTIONS>>
+
+Missing lecture units:
+<<UNITS>>

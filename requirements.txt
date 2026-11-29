@@ -1,0 +1,12 @@
+fastapi
+uvicorn
+python-pptx
+httpx
+python-multipart
+fastapi
+uvicorn
+python-pptx
+httpx
+python-multipart
+rapidocr
+onnxruntime

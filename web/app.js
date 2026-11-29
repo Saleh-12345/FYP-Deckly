@@ -1,0 +1,354 @@
+/*
+  One script for both pages (index.html and engineering.html).
+
+  Backend contract (build app/server.py to match):
+
+  POST /api/run   multipart form: file (.pptx), approach ("single" | "stepwise" | "hybrid")
+  200 JSON:
+  {
+    "ids":            ["S1.1", "S1.2", ...],   every slide unit found in the deck
+    "missing":        ["S4.2"],                ids the plan failed to place (empty = full coverage)
+    "details_missed": ["F = ma"],              formulas or terms not found word for word in the plan
+    "pyramid":        { "question": "...", "ids": [], "children": [ same shape, nested ] },
+    "plan_text":      "Slide 1 ...",
+    "meta":           { "approach": "single", "provider": "gemini", "tokens": 12345, "seconds": 18.4 }
+  }
+  Errors: any non-2xx status with { "detail": "what went wrong" }
+
+  GET /api/health   200 JSON: { "providers": { "gemini": true, "groq": false, "mistral": true } }
+                    (true = an API key is set in .env)
+
+  Add ?demo to either page to try it with sample data and no backend.
+*/
+
+const page = document.body.dataset.page;
+const $ = (id) => document.getElementById(id);
+const METHODS = { single: "Single prompt", stepwise: "Stepwise", hybrid: "Hybrid" };
+
+function el(tag, cls, text) {
+  const node = document.createElement(tag);
+  if (cls) node.className = cls;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+
+/* Settings and the last result are kept in this browser so both pages can share them. */
+function store(key, value) {
+  try {
+    if (value === undefined) return JSON.parse(localStorage.getItem(key));
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch { /* storage blocked: the app still works, it just forgets */ }
+  return null;
+}
+const getMethod = () => store("cne:method") || "single";
+const demo = new URLSearchParams(location.search).has("demo");
+
+const DEMO = {
+  ids: ["S1.1", "S2.1", "S2.2", "S3.1", "S4.1", "S4.2", "S5.1", "S6.1"],
+  missing: ["S4.2"],
+  details_missed: ["f(n) = g(n) + h(n)"],
+  pyramid: {
+    question: "How can a computer find the best route through a maze of choices?",
+    children: [
+      { question: "Why is blind search not enough?", ids: ["S1.1", "S2.1", "S2.2"] },
+      { question: "How does a guess about the goal help?", children: [
+        { question: "What does A* add up?", ids: ["S3.1", "S4.1"] },
+        { question: "When does the guess stay honest?", ids: ["S5.1", "S6.1"] },
+      ] },
+    ],
+  },
+  plan_text: "Slide 1: How can a computer find the best route through a maze of choices?\nPause and guess: what would you try first?\n\nSlide 2: Why is blind search not enough?\nContent: S1.1, S2.1, S2.2",
+  slides: [
+    { topic: "Finding a path through a maze", subtopic: "Search strategies", title: "Why is blind search not enough?", content: [
+      { text: "Blind search explores possible paths without using clues about the destination." },
+      { text: "A heuristic estimates which choices are more promising." },
+    ] },
+    { topic: "Finding a path through a maze", subtopic: "Heuristic search", title: "How does A* estimate the best route?", content: [
+      { text: "A* combines the cost so far with an estimate of the remaining cost." },
+      { text: "f(n) = g(n) + h(n)" },
+    ] },
+  ],
+  meta: { approach: "single", provider: "demo", tokens: 0, seconds: 0 },
+};
+
+function initHistoryPicker() {
+  const select = $("history-select"), button = $("show-history"), status = $("history-status");
+  const toggle = $("toggle-history"), panel = $("previous-uploads");
+  if (!select || !button || !status) return;
+
+  if (toggle && panel) toggle.addEventListener("click", () => {
+    const open = panel.hidden;
+    panel.hidden = !open;
+    toggle.setAttribute("aria-expanded", String(open));
+    toggle.textContent = open ? "Hide previous uploads" : "Previous uploads";
+    if (open) panel.scrollIntoView({ behavior: "smooth", block: "start" });
+    else toggle.scrollIntoView({ behavior: "smooth", block: "center" });
+  });
+
+  fetch("api/history")
+    .then((response) => {
+      if (!response.ok) throw new Error("Could not load saved decks.");
+      return response.json();
+    })
+    .then(({ runs }) => {
+      select.replaceChildren();
+      select.append(new Option(runs.length ? "Select a previous deck" : "No transformed decks yet", ""));
+      (runs || []).forEach((run) => {
+        const date = new Date(run.transformed_at);
+        const when = Number.isNaN(date.getTime()) ? "" : " · " + date.toLocaleString();
+        select.append(new Option(run.filename + when, run.id));
+      });
+      select.disabled = !runs || !runs.length;
+      status.textContent = runs && runs.length ? "" : "Completed transformations will appear here.";
+    })
+    .catch((error) => {
+      select.replaceChildren(new Option("Saved decks unavailable", ""));
+      select.disabled = true;
+      status.textContent = error.message;
+    });
+
+  select.addEventListener("change", () => { button.disabled = !select.value; });
+  button.addEventListener("click", async () => {
+    if (!select.value) return;
+    button.disabled = true;
+    status.textContent = "Opening saved slides…";
+    try {
+      const response = await fetch("api/history/" + encodeURIComponent(select.value));
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.detail || "Could not open those saved slides.");
+      if (page === "engineering") {
+        showRun(data);
+        status.textContent = "Breakdown loaded.";
+        button.disabled = false;
+        $("run-info").scrollIntoView({ behavior: "smooth", block: "start" });
+        return;
+      }
+      sessionStorage.setItem("cne:result", JSON.stringify({
+        slides: data.slides || [],
+        visuals: data.visuals || [],
+      }));
+      window.location.assign("result.html");
+    } catch (error) {
+      status.textContent = error.message || "Could not open saved slides.";
+      button.disabled = !select.value;
+    }
+  });
+}
+
+/* ====================== Home ====================== */
+
+function initHome() {
+  const form = $("form"), fileInput = $("file"), drop = $("drop"), runBtn = $("run"), statusEl = $("status");
+  let timer = null;
+  initHistoryPicker();
+
+  const setStatus = (text, isError = false) => {
+    statusEl.textContent = text;
+    statusEl.classList.toggle("error", isError);
+  };
+
+  function showFile(file) {
+    $("drop-title").textContent = file ? file.name : "Choose a .pptx file";
+    $("drop-hint").textContent = file ? (file.size / 1048576).toFixed(1) + " MB, click to change" : "or drag it here";
+    drop.classList.toggle("has-file", !!file);
+  }
+  fileInput.addEventListener("change", () => showFile(fileInput.files[0]));
+  ["dragenter", "dragover"].forEach((e) => drop.addEventListener(e, (ev) => { ev.preventDefault(); drop.classList.add("over"); }));
+  ["dragleave", "drop"].forEach((e) => drop.addEventListener(e, (ev) => { ev.preventDefault(); drop.classList.remove("over"); }));
+  drop.addEventListener("drop", (ev) => {
+    const file = ev.dataTransfer.files[0];
+    if (!file) return;
+    if (!file.name.toLowerCase().endsWith(".pptx")) return setStatus("Only .pptx files are supported.", true);
+    const dt = new DataTransfer();
+    dt.items.add(file);
+    fileInput.files = dt.files;
+    showFile(file);
+  });
+
+  form.addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const file = fileInput.files[0];
+    if (!file) return setStatus("Choose a .pptx file first.", true);
+    const body = new FormData();
+    body.append("file", file);
+    body.append("approach", getMethod());
+    runBtn.disabled = true;
+    const t0 = Date.now();
+    const tick = () => setStatus("Working on it… " + Math.round((Date.now() - t0) / 1000) + "s. Big decks can take a minute or two.");
+    tick();
+    timer = setInterval(tick, 1000);
+    try {
+      const res = await fetch("api/run", { method: "POST", body });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.detail || "The server returned an error (" + res.status + ").");
+      sessionStorage.setItem("cne:result", JSON.stringify({
+        slides: data.slides || [],
+        visuals: data.visuals || [],
+      }));
+      window.location.assign("result.html");
+    } catch (err) {
+      setStatus(err.message || "Could not reach the server. Is it running?", true);
+    } finally {
+      clearInterval(timer);
+      runBtn.disabled = false;
+    }
+  });
+
+  $("scroll-to-history").addEventListener("click", () => {
+    $("previous-uploads").scrollIntoView({ behavior: "smooth", block: "start" });
+  });
+
+  if (demo) {
+    sessionStorage.setItem("cne:result", JSON.stringify({ slides: DEMO.slides, visuals: DEMO.visuals || [] }));
+    window.location.replace("result.html?demo");
+  }
+}
+
+function initResult() {
+  let data;
+  try {
+    data = demo ? DEMO : JSON.parse(sessionStorage.getItem("cne:result") || "null");
+  } catch {
+    data = null;
+  }
+  const slides = data && data.slides || [];
+  if (!slides.length) {
+    $("result-empty").hidden = false;
+    return;
+  }
+
+  const visualsById = Object.fromEntries((data.visuals || []).map((visual) => [visual.id, visual]));
+  let currentSlide = 0;
+
+  function renderSlide() {
+    const slide = slides[currentSlide];
+    $("slide-topic").textContent = slide.topic || "Lecture topic";
+    $("slide-subtopic").textContent = slide.subtopic || "";
+    $("slide-title").textContent = slide.title || "Key idea";
+    $("previous-slide").disabled = currentSlide === 0;
+    $("next-slide").disabled = currentSlide === slides.length - 1;
+    const body = $("slide-content");
+    body.replaceChildren();
+    (slide.content || []).forEach((item) => {
+      const block = el("div", "slide-content-block", item.text || "");
+      (item.visual_ids || []).forEach((id) => {
+        const visual = visualsById[id];
+        if (!visual) return;
+        const img = document.createElement("img");
+        img.className = "slide-visual";
+        img.src = visual.data_url;
+        img.alt = "Lecture diagram or image";
+        block.append(img);
+      });
+      body.append(block);
+    });
+    const dots = $("slide-dots");
+    dots.replaceChildren();
+    if (slides.length <= 12) slides.forEach((_, index) => {
+      const dot = el("button", "slide-dot" + (index === currentSlide ? " active" : ""), String(index + 1));
+      dot.type = "button";
+      dot.setAttribute("aria-label", "Show slide " + (index + 1));
+      dot.setAttribute("aria-current", index === currentSlide ? "true" : "false");
+      dot.addEventListener("click", () => { currentSlide = index; renderSlide(); });
+      dots.append(dot);
+    });
+  }
+
+  $("previous-slide").addEventListener("click", () => {
+    if (currentSlide > 0) { currentSlide--; renderSlide(); }
+  });
+  $("next-slide").addEventListener("click", () => {
+    if (currentSlide < slides.length - 1) { currentSlide++; renderSlide(); }
+  });
+  $("result-slides").hidden = false;
+  renderSlide();
+}
+
+/* ====================== Engineering ====================== */
+
+function buildNode(node, open) {
+  const d = document.createElement("details");
+  d.open = !!open;
+  d.append(el("summary", "", node.question || "(untitled)"));
+  if (node.ids && node.ids.length) {
+    const box = el("div", "ids");
+    node.ids.forEach((id) => box.append(el("span", "chip", id)));
+    d.append(box);
+  }
+  (node.children || []).forEach((c) => d.append(buildNode(c, false)));
+  return d;
+}
+
+function showRun(data) {
+  const ids = data.ids || [], missing = new Set(data.missing || []), m = data.meta || {};
+
+  const meta = $("meta");
+  meta.replaceChildren();
+  [
+    ["Method", METHODS[m.approach] || m.approach || "-"],
+    ["Model", m.provider || "-"],
+    ["Tokens", m.tokens ? m.tokens.toLocaleString() : "-"],
+    ["Time", m.seconds ? m.seconds + " s" : "-"],
+  ].forEach(([k, v]) => {
+    const box = el("div");
+    box.append(el("dt", "", k), el("dd", "", String(v)));
+    meta.append(box);
+  });
+
+  const summary = $("summary");
+  summary.className = missing.size ? "badge bad" : "badge";
+  summary.textContent = missing.size
+    ? missing.size + " of " + ids.length + " slide units not placed: " + [...missing].join(", ")
+    : "All " + ids.length + " slide units placed";
+
+  $("ledger").replaceChildren(...ids.map((id) => el("span", "chip" + (missing.has(id) ? " missing" : ""), id)));
+
+  const details = $("details");
+  details.replaceChildren();
+  const dm = data.details_missed || [];
+  if (dm.length) {
+    const p = el("p");
+    p.append("Not found word for word: ");
+    dm.forEach((t, i) => { p.append(el("code", "", t)); if (i < dm.length - 1) p.append(", "); });
+    details.append(p);
+  } else if (ids.length) {
+    details.append(el("p", "", "Every formula and defined term appears word for word."));
+  }
+
+  const pyramid = $("pyramid");
+  pyramid.replaceChildren();
+  if (data.pyramid) pyramid.append(buildNode(data.pyramid, true));
+
+  $("run-info").hidden = false;
+  $("empty").hidden = true;
+}
+
+async function showProviders() {
+  const box = $("providers");
+  try {
+    const res = await fetch("api/health");
+    if (!res.ok) throw new Error();
+    const { providers } = await res.json();
+    box.replaceChildren(...Object.entries(providers).map(([name, ok]) =>
+      el("span", "chip" + (ok ? "" : " missing"), name + (ok ? ": key set" : ": no key"))));
+  } catch {
+    box.replaceChildren(el("span", "muted", "Backend not reachable. Start the server to see key status."));
+  }
+}
+
+function initEngineering() {
+  initHistoryPicker();
+  const current = getMethod();
+  document.querySelectorAll('input[name="approach"]').forEach((r) => {
+    r.checked = r.value === current;
+    r.addEventListener("change", () => store("cne:method", r.value));
+  });
+
+  $("run-info").hidden = true;
+  $("empty").hidden = false;
+  showProviders();
+}
+
+if (page === "home") initHome();
+if (page === "result") initResult();
+if (page === "engineering") initEngineering();
