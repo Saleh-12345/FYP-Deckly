@@ -76,7 +76,8 @@ def _call(name, text, as_json):
         out = "".join(part.get("text", "") for part in data["candidates"][0]["content"]["parts"])
         return out, data.get("usageMetadata", {}).get("totalTokenCount", 0)
     body = {"model": model, "messages": [{"role": "user", "content": text}], "temperature": 0}
-    body["max_completion_tokens" if name == "groq" else "max_tokens"] = 8000
+    # Keep Groq's requested output below its 8K TPM limit, with room for prompt input.
+    body["max_completion_tokens" if name == "groq" else "max_tokens"] = 4000 if name == "groq" else 8000
     if as_json:
         body["response_format"] = {"type": "json_object"}
     r = httpx.post(p["url"], headers={"Authorization": "Bearer " + key}, json=body, timeout=180)

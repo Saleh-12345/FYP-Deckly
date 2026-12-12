@@ -4,7 +4,7 @@ Upload a lecture .pptx, get a question-led slide plan and a check that no slide 
 
 ## Run it
 1. Install Python 3.10 or newer.
-2. Open `.env` in the project folder and set `GEMINI_API_KEY=your_real_key`. You can get a key from Google AI Studio. Optional fallback keys can be set as `GROQ_API_KEY` and `MISTRAL_API_KEY`. If `.env` already exists but is empty, edit it directly; the launcher only creates it when it is missing.
+2. Open `.env` in the project folder and set `GROQ_API_KEY=your_real_key`. Optional fallback keys can be set as `GEMINI_API_KEY` and `MISTRAL_API_KEY`. If `.env` already exists but is empty, edit it directly; the launcher only creates it when it is missing.
 3. Windows: double-click `run.bat`. Mac/Linux: `./run.sh`.
 4. The browser opens at http://localhost:8000.
 

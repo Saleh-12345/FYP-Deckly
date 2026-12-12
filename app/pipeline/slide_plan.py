@@ -17,7 +17,7 @@ def plan_in_code(pyramid, by_id):
             lines.append("Pause and guess: try answering this question before the next slides.")
         if node["ids"]:
             lines.append("Content:")
-            lines += [by_id[i] for i in node["ids"]]
+            lines.extend(by_id[i] for i in node["ids"])
             lines.append("Covers: " + ", ".join(node["ids"]))
         lines.append("")
         for c in node["children"]:
