@@ -1,20 +1,264 @@
 # DECKLY
 
-Upload a lecture .pptx, get a question-led slide plan and a check that no slide unit was dropped. Text embedded in slide images is OCRed locally with RapidOCR; original images and diagrams are shown with the result and included in its standalone HTML download.
+DECKLY turns a lecture PowerPoint (`.pptx`) into an engaging, question-led study deck. It extracts slide text and local images, organizes the content into a question pyramid, checks that source units are not silently dropped, and saves each completed result for later viewing.
 
-## Run it
+Text in images is read locally with RapidOCR. Original images and diagrams are preserved in the result and can be downloaded as a standalone HTML file.
+
+## Quick start
+
+The shortest setup is:
+
+1. Install **Python 3.10 or newer**.
+2. Download this project as a ZIP and extract it.
+3. Add an API key to the project `.env` file.
+4. Run `run.bat` on Windows or `run.sh` on macOS/Linux.
+5. Open <http://localhost:8000>.
+
+### Windows
+
+1. Install Python from <https://www.python.org/downloads/>. During installation, enable **Add Python to PATH**.
+2. Download the repository as a ZIP, then extract it to a normal folder such as `Desktop\Deckly-MVP`.
+3. Open the extracted project folder.
+4. Copy `.env.example` and rename the copy to `.env`.
+5. Open `.env` and replace the blank value:
+
+   ```dotenv
+   GEMINI_API_KEY=your_real_google_api_key
+   GROQ_API_KEY=
+   MISTRAL_API_KEY=
+   ```
+
+6. Double-click `run.bat`.
+
+The launcher creates `.venv`, installs the Python packages, and opens the app at <http://localhost:8000>. Keep the terminal window open while using DECKLY.
+
+### macOS or Linux
+
 1. Install Python 3.10 or newer.
-2. Open `.env` in the project folder and set `GROQ_API_KEY=your_real_key`. Optional fallback keys can be set as `GEMINI_API_KEY` and `MISTRAL_API_KEY`. If `.env` already exists but is empty, edit it directly; the launcher only creates it when it is missing.
-3. Windows: double-click `run.bat`. Mac/Linux: `./run.sh`.
-4. The browser opens at http://localhost:8000.
+2. Extract the project ZIP.
+3. Open a terminal in the extracted project folder.
+4. Create the environment file:
 
-## Where things are
-- `web/` the pages (Home, Engineering)
-- `app/server.py` the web routes
-- `app/llm.py` free model calls with fallback, retry cap and cache
-- `app/pipeline/` extract, build the pyramid, check coverage, write the plan
-- `app/prompts/` the prompts, as plain text
-- `evaluation/` scoring scripts and gold sets
-- `docs/decision_log.md` design decisions
+   ```bash
+   cp .env.example .env
+   ```
 
-Status: Single prompt and Stepwise work. Hybrid is not built yet.
+5. Open `.env` and set at least `GEMINI_API_KEY`.
+6. Make the launcher executable and start it:
+
+   ```bash
+   chmod +x run.sh
+   ./run.sh
+   ```
+
+7. Open <http://localhost:8000>.
+
+### Manual start
+
+Use this method if you prefer commands or use an IDE:
+
+**Windows**
+
+```bat
+python -m venv .venv
+.venv\Scripts\activate
+python -m pip install --upgrade pip
+pip install -r requirements.txt
+python -m uvicorn app.server:app --port 8000
+```
+
+**macOS/Linux**
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+python3 -m pip install --upgrade pip
+pip install -r requirements.txt
+python3 -m uvicorn app.server:app --port 8000
+```
+
+Then open <http://localhost:8000>.
+
+## API keys
+
+At least one provider key is required. Google Gemini is the recommended starting key:
+
+| Provider | API key page | Purpose |
+| --- | --- | --- |
+| Google AI Studio / Gemini | <https://aistudio.google.com/apikey> | Main text-generation provider |
+| Groq | <https://console.groq.com/keys> | Optional fast fallback |
+| Mistral | <https://console.mistral.ai/api-keys> | Optional fallback |
+
+The `.env` file format is:
+
+```dotenv
+GEMINI_API_KEY=
+GROQ_API_KEY=
+MISTRAL_API_KEY=
+```
+
+The provider can be overridden in `.env` with `GEMINI_MODEL`, `GROQ_MODEL`, or `MISTRAL_MODEL` if needed. Never upload `.env`, paste API keys into GitHub issues, or commit real keys.
+
+Free provider limits and model availability change. DECKLY uses cached responses and switches between configured providers when a provider fails or has no available key.
+
+## Using DECKLY
+
+1. Open <http://localhost:8000>.
+2. Choose or drag a `.pptx` file onto the upload area.
+3. Choose a method on the **Engineering** page:
+   - **Single prompt**: sends the extracted content to the model once.
+   - **Stepwise**: splits content into groups, then adds the higher-level question.
+   - **Hybrid**: currently not implemented.
+4. Click **Transform**.
+5. Review the generated study slides on the Results page.
+6. Open **Engineering** to inspect:
+   - source and coverage details,
+   - formulas or terms that were not retained exactly,
+   - question pyramid,
+   - provider and timing information,
+   - a ledger showing which source units were included.
+
+Long decks can take a minute or more. Transformed decks are stored locally as JSON in `data/outputs/` and remain available through **Previous uploads**.
+
+## What happens to a deck
+
+1. `app/pipeline/extract.py` reads text, tables, and slide units from the PowerPoint.
+2. Each unit receives a stable ID such as `S4.2` (slide 4, unit 2).
+3. The selected approach builds a question-led pyramid.
+4. `app/pipeline/check_ids.py` rechecks every unit ID and attempts to place missing units.
+5. `app/pipeline/check_details.py` compares formulas and bold terms with the generated plan.
+6. `app/pipeline/slide_plan.py` creates a slide-by-slide plan.
+7. `app/server.py` saves and serves the result, while `web/` provides the browser interface.
+
+If an image contains text, RapidOCR attempts to recognize it. If OCR fails or no text is available, the original image is still preserved and a warning or placeholder is included instead of silently discarding it.
+
+## Project structure
+
+```text
+Deckly-MVP/
+├── app/
+│   ├── server.py             FastAPI routes and saved-run history
+│   ├── llm.py                Provider fallback, retries, JSON parsing, cache
+│   ├── pipeline/             Extraction, pyramid, coverage and slide-plan code
+│   └── prompts/              Editable text prompts
+├── web/
+│   ├── index.html            Upload page
+│   ├── result.html           Generated-slide viewer
+│   ├── engineering.html      Coverage and engineering details
+│   ├── style.css
+│   └── app.js
+├── evaluation/
+│   ├── run_all.py            Run approaches across evaluation decks
+│   ├── score_structure.py    Structure metrics
+│   └── score_engagement.py   Engagement scoring
+├── data/
+│   ├── decks/                Input decks for manual testing
+│   ├── cache/                Cached model responses
+│   └── outputs/              Saved JSON results
+├── docs/
+│   └── decision_log.md       Project decisions
+├── requirements.txt          Main application dependencies
+├── .env.example              API-key template
+├── run.bat                   Windows launcher
+└── run.sh                    macOS/Linux launcher
+```
+
+## Development
+
+### Three-person work split
+
+- **Pipeline team member:** `app/pipeline/` and `app/prompts/`
+- **Backend/UI team member:** `app/server.py`, `app/llm.py`, and `web/`
+- **Evaluation team member:** `evaluation/`
+
+Before starting new work:
+
+```bash
+git pull
+```
+
+After making changes:
+
+```bash
+git add .
+git commit -m "Describe the change"
+git push
+```
+
+Keep `.env`, `.venv/`, generated caches, and personal result files out of Git.
+
+### API
+
+The backend exposes:
+
+| Endpoint | Method | Purpose |
+| --- | --- | --- |
+| `/api/health` | GET | Check provider API-key status |
+| `/api/run` | POST | Upload `.pptx` and run a transformation |
+| `/api/history` | GET | List saved transformations |
+| `/api/history/{run_id}` | GET | Open one saved transformation |
+
+Run health checks after setup:
+
+```text
+http://localhost:8000/api/health
+http://localhost:8000/docs
+```
+
+`/docs` opens the interactive FastAPI API documentation.
+
+## Evaluation
+
+Install the evaluation-only dependencies:
+
+```bash
+pip install -r evaluation/requirements.txt
+python evaluation/run_all.py
+```
+
+Place evaluation PowerPoints in `data/decks/` and structure/engagement gold data in `evaluation/gold_a/` and `evaluation/gold_b/`. The exact score scripts can also be run individually:
+
+```bash
+python evaluation/score_structure.py
+python evaluation/score_engagement.py
+```
+
+## Troubleshooting
+
+### The launcher opens an error or says Python was not found
+
+- Confirm Python 3.10+ is installed.
+- On Windows, enable **Add Python to PATH** or reinstall Python with that option.
+- Try the manual start commands.
+
+### “No API keys found”
+
+1. Make sure the file is named `.env`, not `.env.txt`.
+2. Put a real key after `GEMINI_API_KEY=`.
+3. Remove placeholder or quotation text.
+4. Restart the app after changing `.env`.
+
+### All providers fail
+
+- Check the provider dashboard for quota or account restrictions.
+- Add another provider key to `.env`.
+- Try again later if the provider is rate-limited.
+- Model names can change; override `GEMINI_MODEL`, `GROQ_MODEL`, or `MISTRAL_MODEL` if a provider reports that the configured model is unavailable.
+
+### The browser does not open
+
+Keep the terminal running and manually visit <http://localhost:8000>. To stop the server, press `Ctrl+C`.
+
+### Port 8000 is already in use
+
+Stop the other process or start DECKLY on another port:
+
+```bash
+python -m uvicorn app.server:app --port 8001
+```
+
+Then open <http://localhost:8001>.
+
+### OCR is slow or missing
+
+RapidOCR and ONNX Runtime are installed from `requirements.txt`. The first OCR run may take longer while the local engine initializes. OCR is optional: original images remain available even when text recognition is unsuccessful.
