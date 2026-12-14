@@ -105,7 +105,7 @@ def _send(name, text, as_json, record):
         out = "".join(part.get("text", "") for part in data["candidates"][0]["content"]["parts"])
         return out, data.get("usageMetadata", {}).get("totalTokenCount", 0)
     body = {"model": model, "messages": [{"role": "user", "content": text}], "temperature": 0}
-    body["max_completion_tokens" if name == "groq" else "max_tokens"] = 8000
+    body["max_completion_tokens" if name == "groq" else "max_tokens"] = 4000 if name == "groq" else 8000
     if name == "openrouter":
         body["reasoning"] = {"effort": "low"}
     if as_json:

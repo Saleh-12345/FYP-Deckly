@@ -1,7 +1,7 @@
 /*
-  One script for both pages (index.html and engineering.html).
+  One script for every page (index, result, engineering, login).
 
-  Backend contract (build app/server.py to match):
+  Backend contract (app/server.py implements it):
 
   POST /api/run   multipart form: file (.pptx), approach ("single" | "stepwise" | "hybrid")
   200 JSON:
@@ -11,14 +11,25 @@
     "details_missed": ["F = ma"],              formulas or terms not found word for word in the plan
     "pyramid":        { "question": "...", "ids": [], "children": [ same shape, nested ] },
     "plan_text":      "Slide 1 ...",
+    "slides":         [ { topic, subtopic, title, content: [ { text, visual_ids } ] } ],
+    "visuals":        [ { id, data_url } ],
     "meta":           { "approach": "single", "provider": "gemini", "tokens": 12345, "seconds": 18.4 }
   }
   Errors: any non-2xx status with { "detail": "what went wrong" }
 
-  GET /api/health   200 JSON: { "providers": { "gemini": true, "groq": false, "mistral": true } }
-                    (true = an API key is set in .env)
+  GET  /api/history        { "runs": [ { id, filename, transformed_at } ] }   signed-in user's decks only
+  GET  /api/history/{id}   the saved result for that deck
+  GET  /api/health         { "providers": { "gemini": true, "groq": false, "mistral": true } }
 
-  Add ?demo to either page to try it with sample data and no backend.
+  Accounts:
+  POST /api/auth/register  { email, password, name }
+  POST /api/auth/login     { email, password }
+  POST /api/auth/google    { credential }
+  POST /api/auth/logout
+  GET  /api/auth/me        the signed-in user, or 401
+  GET  /api/auth/config    { google_client_id }
+
+  Add ?demo to a page to try it with sample data and no backend.
 */
 
 const page = document.body.dataset.page;
@@ -179,6 +190,7 @@ function initHome() {
     timer = setInterval(tick, 1000);
     try {
       const res = await fetch("api/run", { method: "POST", body });
+      if (res.status === 401) return location.replace(loginUrl());
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.detail || "The server returned an error (" + res.status + ").");
       sessionStorage.setItem("cne:result", JSON.stringify({
@@ -192,10 +204,6 @@ function initHome() {
       clearInterval(timer);
       runBtn.disabled = false;
     }
-  });
-
-  $("scroll-to-history").addEventListener("click", () => {
-    $("previous-uploads").scrollIntoView({ behavior: "smooth", block: "start" });
   });
 
   if (demo) {
@@ -363,6 +371,88 @@ function initEngineering() {
   showProviders();
 }
 
-if (page === "home") initHome();
-if (page === "result") initResult();
-if (page === "engineering") initEngineering();
+/* ====================== Accounts ====================== */
+
+const loginUrl = () => "login.html?next=" + encodeURIComponent(location.pathname.split("/").pop() || "index.html");
+
+/* Every page except login needs a signed-in user. Adds a Sign out link to the nav. */
+async function requireLogin() {
+  if (demo) return true;
+  try {
+    const res = await fetch("api/auth/me");
+    if (!res.ok) throw new Error("signed out");
+    const out = el("a", "", "Sign out");
+    out.href = "#";
+    out.addEventListener("click", async (ev) => {
+      ev.preventDefault();
+      await fetch("api/auth/logout", { method: "POST" });
+      location.replace("login.html");
+    });
+    const links = document.querySelector(".nav-links");
+    if (links) links.append(out);
+    return true;
+  } catch {
+    location.replace(loginUrl());
+    return false;
+  }
+}
+
+async function initLogin() {
+  let mode = "in";
+  const next = new URLSearchParams(location.search).get("next") || "";
+  const target = /^[\w-]+\.html$/.test(next) ? next : "index.html";
+
+  const setMode = (m) => {
+    mode = m;
+    $("tab-in").setAttribute("aria-selected", String(m === "in"));
+    $("tab-up").setAttribute("aria-selected", String(m === "up"));
+    $("name-row").hidden = m === "in";
+    $("submit").textContent = m === "in" ? "Sign in" : "Create account";
+    $("password").autocomplete = m === "in" ? "current-password" : "new-password";
+    $("auth-error").textContent = "";
+  };
+  $("tab-in").onclick = () => setMode("in");
+  $("tab-up").onclick = () => setMode("up");
+
+  async function send(url, body) {
+    $("auth-error").textContent = "";
+    try {
+      const res = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(typeof data.detail === "string" ? data.detail : "Check your details and try again.");
+      location.replace(target);
+    } catch (err) {
+      $("auth-error").textContent = err.message;
+    }
+  }
+
+  $("auth-form").addEventListener("submit", (ev) => {
+    ev.preventDefault();
+    send(mode === "in" ? "api/auth/login" : "api/auth/register",
+      { email: $("email").value, password: $("password").value, name: $("name").value });
+  });
+
+  const cfg = await fetch("api/auth/config").then((r) => r.json()).catch(() => ({}));
+  if (!cfg.google_client_id) {
+    $("google-block").hidden = true;
+    $("google-note").hidden = false;
+    return;
+  }
+  const draw = () => {
+    if (!window.google) return setTimeout(draw, 200);
+    google.accounts.id.initialize({
+      client_id: cfg.google_client_id,
+      callback: (r) => send("api/auth/google", { credential: r.credential }),
+    });
+    google.accounts.id.renderButton($("google"), { theme: "outline", size: "large", width: 280, text: "continue_with" });
+  };
+  draw();
+}
+
+if (page === "login") initLogin();
+else requireLogin().then((ok) => {
+  if (!ok) return;
+  if (page === "home") initHome();
+  if (page === "result") initResult();
+  if (page === "engineering") initEngineering();
+});

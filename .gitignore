@@ -1,7 +1,11 @@
-﻿.env
+.env
 .venv/
 __pycache__/
 data/cache/
 data/outputs/*
 !data/outputs/.gitkeep
 samples/
+
+# Local SQLite state
+/data/app.db*
+/data/deckly.sqlite3*
