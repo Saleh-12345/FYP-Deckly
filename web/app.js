@@ -295,6 +295,20 @@ function showRun(data) {
     meta.append(box);
   });
 
+  if (m.metrics) {
+    const metrics = m.metrics;
+    const box = el("div");
+    box.append(el("dt", "", "Cost and time metrics"));
+    box.append(el("dd", "", JSON.stringify({
+      requests: metrics.request_count, failed: metrics.failed_requests,
+      input_tokens: metrics.input_tokens, output_tokens: metrics.output_tokens,
+      avg_seconds_per_request: metrics.avg_seconds_per_request,
+      peak_60s_rpm: metrics.peak_60s_rpm, peak_60s_input_tpm: metrics.peak_60s_input_tpm,
+      cost_usd: metrics.cost_usd, usage_unknown_requests: metrics.usage_unknown_requests
+    }, null, 2)));
+    meta.append(box);
+  }
+
   const summary = $("summary");
   summary.className = missing.size ? "badge bad" : "badge";
   summary.textContent = missing.size

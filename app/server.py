@@ -4,12 +4,14 @@ import re
 import shutil
 import tempfile
 import uuid
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.staticfiles import StaticFiles
 
+from app.metrics import summarize, save_metrics
 from app.llm import LLMError, providers_status
 from app.pipeline.run_deck import NotBuilt, run_deck
 
@@ -21,6 +23,20 @@ app = FastAPI(title="DECKLY")
 @app.get("/api/health")
 def health():
     return {"providers": providers_status()}
+
+
+@app.get("/api/metrics")
+def metrics():
+    """Return saved run metrics, including failed pipeline attempts."""
+    runs = []
+    for path in OUTPUTS.glob("*.metrics.json"):
+        try:
+            item = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        runs.append({"run_id": path.name.removesuffix(".metrics.json"), **item})
+    runs.sort(key=lambda item: item.get("started_at", ""), reverse=True)
+    return {"runs": runs}
 
 
 @app.get("/api/history")
@@ -39,7 +55,7 @@ def history():
         runs.append(item)
     # Include older saved transformations created before the history index existed.
     for path in OUTPUTS.glob("*.json"):
-        if path.name.endswith(".meta.json") or path.stem in indexed:
+        if path.name.endswith((".meta.json", ".metrics.json")) or path.stem in indexed:
             continue
         try:
             result = json.loads(path.read_text(encoding="utf-8"))
@@ -80,15 +96,25 @@ def run(file: UploadFile = File(...), approach: str = Form("single")):
         path = Path(tmp) / "deck.pptx"
         with path.open("wb") as f:
             shutil.copyfileobj(file.file, f)
+        stats = {"tokens": 0, "calls": 0, "providers": []}
+        run_id = uuid.uuid4().hex
+        started = time.perf_counter()
+        outcome = {"source_name": Path(file.filename).name, "approach": approach,
+                   "started_at": datetime.now(timezone.utc).isoformat(), "status": "failed"}
         try:
-            result = run_deck(path, approach)
+            result = run_deck(path, approach, stats)
+            outcome["status"] = "success"
         except NotBuilt as e:
+            outcome["error"] = str(e)
             raise HTTPException(501, str(e))
         except ValueError as e:
+            outcome["error"] = str(e)
             raise HTTPException(400, str(e))
         except LLMError as e:
+            outcome["error"] = str(e)
             raise HTTPException(502, str(e))
-    run_id = uuid.uuid4().hex
+        finally:
+            save_metrics(OUTPUTS, run_id, {**summarize(stats, time.perf_counter() - started), **outcome})
     result["run_id"] = run_id
     result["source_name"] = Path(file.filename).name
     result["transformed_at"] = datetime.now(timezone.utc).isoformat()

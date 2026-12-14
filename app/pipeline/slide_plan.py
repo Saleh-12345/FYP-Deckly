@@ -17,19 +17,25 @@ def plan_in_code(pyramid, by_id):
             lines.append("Pause and guess: try answering this question before the next slides.")
         if node["ids"]:
             lines.append("Content:")
-            lines += [by_id[i] for i in node["ids"]]
+            lines.extend(by_id[i] for i in node["ids"])
             lines.append("Covers: " + ", ".join(node["ids"]))
         lines.append("")
         for c in node["children"]:
             walk(c)
 
     walk(pyramid)
+    missing = by_id.keys() - placed(pyramid)
+    if missing:
+        lines.append("Additional source content:")
+        lines.extend(f"[{uid}] {text}" for uid, text in by_id.items() if uid in missing)
     return "\n".join(lines).strip()
 
 
 def write_plan(pyramid, units, stats):
     by_id = {u["id"]: u["text"] for u in units}
     text = llm.prompt("plan.txt", PYRAMID=json.dumps(pyramid, ensure_ascii=False, indent=1), UNITS=units_text(units))
+    if llm.prompt_exceeds_budget(text):
+        return plan_in_code(pyramid, by_id)
     try:
         plan = llm.ask_text(text, "deck", stats).strip()
     except llm.LLMError:

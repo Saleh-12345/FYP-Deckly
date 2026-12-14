@@ -39,6 +39,8 @@ def ensure_all_placed(pyramid, units, stats, tries=3):
         nodes = {n["question"].strip().lower(): n for n in _all_nodes(pyramid)}
         try:
             text = llm.prompt("fix.txt", QUESTIONS="\n".join(n["question"] for n in nodes.values()), UNITS=units_text(missing))
+            if llm.prompt_exceeds_budget(text):
+                break
             mapping = llm.ask_json(text, "small", stats)
         except (llm.LLMError, OSError):
             break

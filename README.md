@@ -20,12 +20,18 @@ The shortest setup is:
 2. Download the repository as a ZIP, then extract it to a normal folder such as `Desktop\Deckly-MVP`.
 3. Open the extracted project folder.
 4. Copy `.env.example` and rename the copy to `.env`.
-5. Open `.env` and replace the blank value:
+5. Open `.env`, paste your key, and keep the model defaults:
 
    ```dotenv
    GEMINI_API_KEY=your_real_google_api_key
    GROQ_API_KEY=
    MISTRAL_API_KEY=
+   OPENCODE_API_KEY=
+
+   GEMINI_MODEL=gemini-3.8-flash
+   GROQ_MODEL=qwen/qwen3.8-27b
+   MISTRAL_MODEL=mistral-small-latest
+   OPENCODE_MODEL=deepseek-v4.1-flash-free
    ```
 
 6. Double-click `run.bat`.
@@ -88,6 +94,7 @@ At least one provider key is required. Google Gemini is the recommended starting
 | Google AI Studio / Gemini | <https://aistudio.google.com/apikey> | Main text-generation provider |
 | Groq | <https://console.groq.com/keys> | Optional fast fallback |
 | Mistral | <https://console.mistral.ai/api-keys> | Optional fallback |
+| OpenCode | <https://opencode.ai/auth> | Optional fallback (OpenAI-compatible Console API) |
 
 The `.env` file format is:
 
@@ -95,9 +102,15 @@ The `.env` file format is:
 GEMINI_API_KEY=
 GROQ_API_KEY=
 MISTRAL_API_KEY=
+OPENCODE_API_KEY=
+
+GEMINI_MODEL=gemini-3.8-flash
+GROQ_MODEL=qwen/qwen3.8-27b
+MISTRAL_MODEL=mistral-small-latest
+OPENCODE_MODEL=deepseek-v4.1-flash-free
 ```
 
-The provider can be overridden in `.env` with `GEMINI_MODEL`, `GROQ_MODEL`, or `MISTRAL_MODEL` if needed. Never upload `.env`, paste API keys into GitHub issues, or commit real keys.
+The model values are optional overrides and already default to the values shown. The OpenCode provider defaults to the free `deepseek-v4.1-flash-free` model. OpenCode's free-tier models are only available inside OpenCode itself; if your key is used outside OpenCode and gets HTTP 403, set `OPENCODE_MODEL` to a paid model such as `deepseek-v4.1-flash`. Never upload `.env`, paste API keys into GitHub issues, or commit real keys.
 
 Free provider limits and model availability change. DECKLY uses cached responses and switches between configured providers when a provider fails or has no available key.
 
@@ -243,7 +256,7 @@ python evaluation/score_engagement.py
 - Check the provider dashboard for quota or account restrictions.
 - Add another provider key to `.env`.
 - Try again later if the provider is rate-limited.
-- Model names can change; override `GEMINI_MODEL`, `GROQ_MODEL`, or `MISTRAL_MODEL` if a provider reports that the configured model is unavailable.
+- Model names can change; override `GEMINI_MODEL`, `GROQ_MODEL`, `MISTRAL_MODEL`, or `OPENCODE_MODEL` if a provider reports that the configured model is unavailable.
 
 ### The browser does not open
 
@@ -262,3 +275,48 @@ Then open <http://localhost:8001>.
 ### OCR is slow or missing
 
 RapidOCR and ONNX Runtime are installed from `requirements.txt`. The first OCR run may take longer while the local engine initializes. OCR is optional: original images remain available even when text recognition is unsuccessful.
+
+
+## Full-context provider evaluation and metrics
+
+OpenRouter is tried first when OPENROUTER_API_KEY is configured in .env.
+The default OPENROUTER_MODEL is openrouter/free. Only :free
+models or openrouter/free are accepted for this provider. Actual availability
+and account quotas still require a live request. Existing providers remain fallbacks.
+
+LLM_PROMPT_BYTE_BUDGET defaults to 0, which sends full prompts. A positive
+value opts into byte-budget splitting. A unit that exceeds that budget raises
+an error rather than being shortened.
+
+Every upload-handler pipeline attempt writes data/outputs/<id>.metrics.json,
+including failed runs. Successful results also include meta.metrics, shown on
+the Engineering page. Metrics include all HTTP attempts and retries, cache hits,
+provider/model, prompt bytes, provider-reported input/output/reasoning/total tokens,
+request durations, total pipeline duration, average request duration, average RPM
+and input TPM, and peak rolling 60-second request/input/total-token counts.
+These rates cover the current run only, not all account traffic. Token counts
+unavailable after a failed request remain unknown and are counted separately.
+Total tokens may include reasoning tokens beyond visible output.
+
+Each attempt retains rate-limit and Retry-After headers where supplied.
+cost_usd is provider-reported when available, or zero for the enforced free
+OpenRouter route. Other unpriced calls remain unknown. known_cost_usd sums
+available costs; aggregate cost_usd stays null when any attempt has unknown cost.
+Local cached responses count separately and make no new inference request.
+
+Provider references checked on 2026-12-12:
+- https://openrouter.ai/api/v1/models
+- https://openrouter.ai/collections/free-models
+- https://ai.google.dev/gemini-api/docs/rate-limits
+
+
+### Browse saved metrics
+
+Run `.venv/bin/python -m app.metrics` from the project directory to refresh
+`data/outputs/reports/README.md` (readable table), `runs.csv` (one row per run),
+and `requests.csv` (one row per HTTP attempt). Open the CSVs in a spreadsheet
+and filter by run_id, provider, model, status or http_status. Empty cells mean
+unknown. Raw records remain in `data/outputs/*.metrics.json`.
+`GET /api/metrics` returns the saved metrics, including failed runs.
+New records include the source filename, approach, start time, outcome and error.
+Older records may lack these fields.

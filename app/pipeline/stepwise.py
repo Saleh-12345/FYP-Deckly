@@ -11,7 +11,13 @@ def build_pyramid(units, stats):
     nodes = [{"question": str(g.get("question") or "(untitled)"), "ids": g.get("ids") or [], "children": []} for g in groups]
 
     listing = "\n".join(f"{i}: {n['question']}" for i, n in enumerate(nodes))
-    layer = llm.ask_json(llm.prompt("layer.txt", GROUPS=listing), "small", stats)
+    text = llm.prompt("layer.txt", GROUPS=listing)
+    if llm.prompt_exceeds_budget(text):
+        return {"question": "What are the main ideas in this section?", "ids": [], "children": nodes}
+    try:
+        layer = llm.ask_json(text, "small", stats)
+    except llm.PromptTooLarge:
+        return {"question": "What are the main ideas in this section?", "ids": [], "children": nodes}
 
     used, children = set(), []
     for c in layer.get("children") or []:

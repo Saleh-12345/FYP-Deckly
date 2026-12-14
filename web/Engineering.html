@@ -56,7 +56,7 @@
 
     <section>
       <h2>Model providers</h2>
-      <p class="muted">Whole-deck calls try Gemini, then Mistral. Small step calls try Groq, then Gemini, then Mistral.</p>
+      <p class="muted">Calls try each configured provider in order: OpenRouter, Gemini, Groq, Mistral, then OpenCode. Only providers with a key set are tried.</p>
       <div id="providers" class="chips"><span class="muted">Checking…</span></div>
     </section>
   </main>
