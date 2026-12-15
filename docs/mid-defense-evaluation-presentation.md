@@ -6,7 +6,7 @@
 
 DECKLY restructures an existing lecture into a question-led slide plan. The defense needs to show the difference between Single prompt, Stepwise, and Hybrid and how each trades time and model usage for output quality. Use a short deck for the live demo and the 50-slide [APSP lecture](../samples/Week_08_Floyd_Warshall_and_Johnson_APSP.pptx) for the comparison. APSP means All-Pairs Shortest Paths, which asks for shortest paths between every pair of vertices in a graph.
 
-## 1. Prepare the two input files on Tuesday
+## 1. Prepare the two input files on Wednesday
 
 - **Full deck.** Use the original 50-slide APSP file without edits.
 - **Short deck.** In PowerPoint or LibreOffice Impress, save a copy of the full deck as `samples/APSP_short.pptx`, keep slides 1–10, and verify the copy opens. These slides introduce APSP, Floyd–Warshall, its recurrence, pseudocode, and path recovery. Share that exact file with Persons 1 and 2 so every run uses the same input.
@@ -14,9 +14,9 @@ DECKLY restructures an existing lecture into a question-led slide plan. The defe
 
 ## 2. Run and label the comparison
 
-**Tuesday baseline.** Run Single prompt on the full deck before tuning. Record the Git commit, any local changes, and the provider/model settings shared by Person 1. Keep the run even if it fails and use the short deck to check the upload flow while the blocker is investigated.
+**Wednesday baseline, before tuning.** Run Single prompt on the full deck before tuning. Record the Git commit, any local changes, and the provider/model settings shared by Person 1. Keep the run even if it fails and use the short deck to check the upload flow while the blocker is investigated.
 
-**Wednesday comparison.** Run these six combinations one at a time. Keep the app version, model configuration, and output settings fixed across the comparison. Log the actual model for every attempt because fallback routing can change it.
+**Thursday comparison.** Start any available runs on Wednesday and prioritize the full-deck baseline and one successful short-deck result for the supervisor. Finish these six combinations after the meeting, one at a time. Keep the app version, model configuration, and output settings fixed across the comparison. Log the actual model for every attempt because fallback routing can change it.
 
 | Input | Single prompt | Stepwise | Hybrid |
 |---|---|---|---|
@@ -47,7 +47,7 @@ Refresh the export with `.venv/bin/python -m app.metrics`. Open `data/outputs/re
 | Actual model, finish reason, and provider failures | `requests.csv`. If a response came from the cache and its model is missing, record “cached, model unknown.” |
 | Source ID coverage | In `data/outputs/<run_id>.json`, calculate `(number of ids − number of missing) / number of ids`. Show counts, for example “97 of 100 placed.” For a failed run without a result, leave coverage blank. |
 
-For the **speed claim**, compare the Tuesday baseline against a post-change run of the same method on the full deck. Use the same model/settings and cache condition for both if possible. If they differ, label the comparison as observational. Keep all six method/deck combinations in the table, including blocked runs, and state the number of runs. One run per combination gives a demo result, not a reliable latency estimate.
+For the **speed claim**, compare the Wednesday baseline against a post-change run of the same method on the full deck. Use the same model/settings and cache condition for both if possible. If they differ, label the comparison as observational. Keep all six method/deck combinations in the table, including blocked runs, and state the number of runs. One run per combination gives a demo result, not a reliable latency estimate.
 
 ## 4. Review the plan and make the slides
 
@@ -63,9 +63,8 @@ Put the before-and-after excerpt and one limitation on the slides alongside the 
 
 ## Daily checkpoints
 
-- [ ] **Tuesday 15 · Start the slides and benchmark.** Save the slides 1–10 copy, record the full-deck baseline run ID with Person 1, and draft the presentation outline and speaking order. Write the problem and approach slides, then add the pipeline diagram from Person 1. Try each available method and report blockers with the deck, method, run ID, and observed result. **Done when** everyone can open the slide draft and knows which evidence they owe you.
-- [ ] **Wednesday 16 · Fill in the comparison.** Fill in all six cells in the run matrix with a run ID or a recorded blocker. Review slides 6–9 against each successful full-deck plan. **Done when** the comparison slide links to run IDs and the quality slide shows a source excerpt and plan excerpt.
-- [ ] **Thursday 17 · Finish and rehearse.** Export the deck as PDF. Save the comparison and one usable output per method on the demo laptop. Lead a timed rehearsal and practice switching to saved results. **Done when** the team has rehearsed the speaking handoffs and the fallback once.
+- [ ] **Wednesday 16 · Prepare the supervisor preview.** Share the slides 1–10 copy, capture the baseline with Person 1, and open the exact saved plan Person 2 will show. Draft three slides covering the problem and goal, the pipeline and method status, and the first result. Use one metric row and a source/plan example. **Done when** the team can show the saved plan, explain what the evidence covers, and name one question for the supervisor.
+- [ ] **Thursday 17 · Get feedback and finish the defense evidence.** Before the meeting, open the three preview slides and saved run on the demo laptop. During the meeting, record the supervisor’s feedback and ask which evidence matters most for Friday. Afterward, fill in the run matrix, review slides 6–9 against available full-deck plans, and finish the comparison and presentation. Export a PDF and lead a timed rehearsal. **Done when** the presentation has traceable numbers or clearly labeled blockers and the saved demo path has been rehearsed.
 - [ ] **Friday 18 · Present the evidence.** Keep the PDF, comparison, and saved results ready. Explain the test conditions, what improved, and the limitations. Coordinate the handoff from the live demo to the comparison.
 
 **Bring to each catch-up:** The latest slide or benchmark row, any missing input from a teammate, and the next item that needs evidence.

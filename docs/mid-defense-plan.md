@@ -1,6 +1,9 @@
 # FYP mid-defense plan
 
-**Defense:** Friday, December 18, 2026  
+**Supervisor check-in:** Thursday, December 17, 2026
+
+**Defense:** Friday, December 18, 2026
+
 **Demo:** Transform a short lecture live. Then open saved results for the longer sample deck and compare Single prompt, Stepwise, and Hybrid.
 
 **APSP** means **All-Pairs Shortest Paths**. It asks for the shortest path between every pair of vertices in a graph. The 50-slide sample in [samples](../samples/) covers Floyd–Warshall and Johnson’s algorithms for this problem.
@@ -15,21 +18,22 @@ Person 3 owns the presentation because they also own the evidence it presents. S
 
 ## Daily jobs
 
-| Day | Person 1 · Pipeline and models | Person 2 · App and UI | Person 3 · Evaluation and presentation |
+| When | Person 1 · Pipeline and models | Person 2 · App and UI | Person 3 · Evaluation and presentation |
 |---|---|---|---|
-| **Tuesday** | Save the baseline, check provider access, and get Hybrid running through the upload API. | Put method selection beside upload, show the plan, and verify retry and reopening saved runs. | Pick both decks, save the baseline run ID, draft the presentation and speaking order, and flag blocking issues. |
-| **Wednesday** | Fix the largest measured slowdown. Save stage timings and the actual model used. | Build the saved-run comparison table and capture screenshots for the slides. | Run all three methods on the same decks and settings. Label cache hits and failures. Add the comparison and one before-and-after example to the slides. |
-| **Thursday** | Fix blockers and verify the provider on the demo laptop and network. | Test upload → results → reopen → compare in Playwright. Verify that saved results open during a provider failure. | Finalize and export the slides as PDF, save the comparison and one successful result per method, and lead a timed rehearsal. |
-| **Friday** | Check provider access before the defense and explain how the three methods differ. | Drive the live upload and show the plan and comparison. | Present the benchmark and its limits, coordinate handoffs, and have the PDF and saved results ready. |
+| **Wednesday 16** | Save a working short-deck run and capture the full-deck Single prompt baseline before tuning. Share the diagram and method status. Start or continue Hybrid. | Expose the generated plan and verify it can be reopened. Put the method selector by upload and capture a screenshot of the saved plan. | Share the short deck, record the baseline and one quality example, and draft the three supervisor slides. |
+| **Thursday 17 · Before the meeting** | Verify the exact saved run on the demo laptop and be ready to explain method status and any bottleneck. | Rehearse showing the saved plan. Have the screenshot handy. | Open the preview slides, confirm the run ID and metric row, and prepare one question for the supervisor. |
+| **Thursday 17 · After the meeting** | Apply feedback that affects Friday. Finish Hybrid and validation, then test one speed improvement if time allows. | Finish the saved-run comparison and retry flow. Verify upload, Results, reopen, and Compare in Playwright. | Finish the benchmark, add evidence to the defense slides, export the PDF, and lead a timed rehearsal. Save results and exports on the demo laptop. |
+| **Friday 18** | Check provider access and explain the three methods. | Drive the live upload and show the plan and comparison. | Present the evidence, coordinate handoffs, and have the PDF and saved results ready. |
 
-## Shared inputs and handoffs
+## What to have ready for the supervisor
 
-| When | Owner | What the team receives |
-|---|---|---|
-| **Tuesday catch-up** | Person 3, with Person 1 | Use the [50-slide source deck](../samples/Week_08_Floyd_Warshall_and_Johnson_APSP.pptx) for the benchmark and a copy containing slides 1–10 for the live demo. Confirm the method definitions and comparison fields. |
-| **Tuesday, before tuning** | Person 1 and Person 3 | A baseline run ID, the app version and model settings, and one saved response Person 2 can build against. Person 1 also hands Person 3 the pipeline diagram and method explanations. |
-| **Wednesday, before finishing the slides** | Person 3 and Person 2 | Person 3 shares the [six-run comparison and quality review](mid-defense-evaluation-presentation.md#2-run-and-label-the-comparison). Person 2 supplies screenshots of the upload, generated plan, and comparison. |
-| **Thursday rehearsal** | All three | A tested demo laptop, saved result IDs, comparison export, presentation PDF, and a clear point at which to switch from the live upload to saved results. If a method is still blocked, have its failure and impact ready to explain. |
+Have this ready **by Wednesday evening**, in case Thursday’s meeting is early.
+
+1. **One working result.** Use a copy of slides 1–10 from the [50-slide source deck](../samples/Week_08_Floyd_Warshall_and_Johnson_APSP.pptx). Person 3 shares the exact short file. Person 1 shares the saved run ID, and Person 2 verifies the generated plan opens. Show one original slide next to its corresponding plan excerpt.
+2. **One early metric row.** Person 3 records the method, actual model, cache state, elapsed time, request count, and input/output tokens where known. Use the clearly labeled short-deck run if the full-deck baseline is blocked. Say which methods are working and which are still in progress.
+3. **Three preview slides and one question.** Person 3 shows the problem, the pipeline and method status, and the early result. Ask the supervisor what evidence would most strengthen Friday’s defense. Keep the saved run and screenshot ready for the short meeting.
+
+After the check-in, record the supervisor’s feedback and pick the changes that matter for Friday. Complete the [run matrix and quality review](mid-defense-evaluation-presentation.md#2-run-and-label-the-comparison) with the time available. Record any blocked combination explicitly. Prioritize a usable demo, accurate comparison, and finished slides over extra UI polish or another optimization.
 
 ## What goes in the presentation
 
@@ -41,7 +45,7 @@ Person 3 owns the presentation because they also own the evidence it presents. S
 
 ## Daily 10-minute catch-ups
 
-Meet at the start of each day, or just before the connectivity check on Friday. Person 3 keeps time and records decisions. Each person brings one run ID, screen, or slide to show.
+Meet at the start of Wednesday. On Thursday, hold the team catch-up before the supervisor meeting. On Friday, meet just before the connectivity check. Person 3 keeps time and records decisions. Each person brings one run ID, screen, or slide to show.
 
 | Time | What to cover |
 |---|---|
@@ -51,9 +55,8 @@ Meet at the start of each day, or just before the connectivity check on Friday. 
 
 | Day | Agenda for the five-minute discussion | Leave with |
 |---|---|---|
-| **Tuesday 15** | Confirm the decks, Hybrid behavior, comparison fields, and speaking order. Check what each person needs to reach the first upload-to-plan result. | The short-deck owner, baseline run plan, required fields, and first handoffs. |
-| **Wednesday 16** | Review the largest measured slowdown and the first comparison rows. Check what the slides still need. | The speed change to test, the remaining runs, and a screenshot deadline. |
-| **Thursday 17** | Confirm the demo laptop and provider, inspect saved results, and agree when to switch to them during the live demo. | A rehearsal time, a fallback cue, and a list of issues to fix before freezing the build. |
+| **Wednesday 16** | Confirm the short deck, baseline settings, Hybrid scope, and what each person must hand off for the supervisor. | A demo run owner, screenshot deadline, and the three-slide preview outline. |
+| **Thursday 17** | Open the saved result, check the first metric row, and agree on the question for the supervisor. | A ready-to-show preview, speaking order, and a rehearsal time after the meeting. |
 | **Friday 18** | Confirm connectivity, open the saved comparison and PDF, and review the speaking handoffs. | A decision to start with a live run or saved results. |
 
-**First joint job:** Use Tuesday’s catch-up to agree on the two decks, the Hybrid method, and the comparison columns.
+**First joint job:** Use Wednesday’s catch-up to agree on the short demo deck and who hands over the run ID, screenshot, and early metric row by that evening.
