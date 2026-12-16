@@ -22,7 +22,7 @@ from pydantic import BaseModel, Field, ValidationError
 
 from app import llm
 from app.pipeline.extract import SUPPORTED_EXTENSIONS, extract
-from app.pipeline.run_deck import APPROACHES
+from app.pipeline.run_deck import APPROACHES, make_slides
 from evaluation.run_all import run, utc_now
 
 
@@ -219,11 +219,28 @@ def source_snapshot(path, row):
     raise HTTPException(400, "This saved run has no source slides for review. Run the deck from the evaluation page.")
 
 
+def saved_slides(path, row, plan):
+    slides = plan.get("slides")
+    if slides:
+        return slides
+    pyramid = plan.get("pyramid")
+    if not pyramid:
+        return []
+    source = source_snapshot(path, row)
+    return make_slides(pyramid, source["units"], source["visuals"])
+
+
 def questions(tree):
     content = [{"question": tree["question"], "ids": tree["ids"]}] if tree["ids"] else []
     for child in tree["children"]:
         content.extend(questions(child))
     return content
+
+
+def count_questions(tree):
+    if not isinstance(tree, dict) or not tree.get("question"):
+        return 0
+    return 1 + sum(count_questions(child) for child in tree.get("children", []))
 
 
 def review_manifest(root, owner, setup):
@@ -368,10 +385,15 @@ def build_router(output_root, current_user):
 
     @router.get("/benchmarks/{batch_id}")
     def get_benchmark(batch_id: str, user=Depends(current_user)):
-        path, _ = batch_path(output_root(), user["id"], batch_id)
+        path, output = batch_path(output_root(), user["id"], batch_id)
         state = batch_summary(path)
         report = path / "results.json"
-        return {**state, "rows": read_json(report) if state["status"] == "finished" and report.exists() else []}
+        rows = read_json(report) if state["status"] == "finished" and report.exists() else []
+        for row in rows:
+            run_id = row["run_id"] if row["phase"] == "methods" else row.get("tree_run_id")
+            run_file = output / f"{run_id}.json" if run_id else None
+            row["question_count"] = count_questions(read_json(run_file).get("pyramid")) if run_file and run_file.is_file() else None
+        return {**state, "rows": rows}
 
     @router.get("/benchmarks/{batch_id}/results.csv")
     def benchmark_csv(batch_id: str, user=Depends(current_user)):
@@ -390,14 +412,16 @@ def build_router(output_root, current_user):
             raise HTTPException(404, "Saved plan not found.")
         if row["phase"] == "methods":
             plan = read_json(output / f"{run_id}.json")
-            return {"plan_text": plan["plan_text"], "pyramid": plan.get("pyramid")}
+            return {"plan_text": plan["plan_text"], "pyramid": plan.get("pyramid"),
+                    "slides": saved_slides(path, row, plan)}
         suffix = f"-{row['max_output_tokens']}" if row["requested_planner"] == "llm" and row.get("max_output_tokens") else ""
         planner_file = path / f"planner-{row['requested_planner']}{suffix}.txt"
         if not planner_file.exists():
             planner_file = path / f"planner-{row['requested_planner']}.txt"
         tree_path = output / f'{row["tree_run_id"]}.json'
+        tree_plan = read_json(tree_path) if tree_path.exists() else {}
         return {"plan_text": planner_file.read_text(encoding="utf-8"),
-                "pyramid": read_json(tree_path).get("pyramid") if tree_path.exists() else None}
+                "pyramid": tree_plan.get("pyramid"), "slides": saved_slides(path, row, tree_plan)}
 
     @router.get("/reviews")
     def get_reviews(user=Depends(current_user)):

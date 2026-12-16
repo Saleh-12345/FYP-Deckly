@@ -45,9 +45,25 @@ class EvaluationWorkflowTests(unittest.TestCase):
             time.sleep(0.02)
         self.assertEqual(state["status"], "finished", state)
         self.assertEqual(state["rows"][0]["quality"]["placed_units"], 2)
-        saved = self.client.get(f"/api/evaluation/benchmarks/{benchmark_id}/plan/{state['rows'][0]['run_id']}")
+        run_id = state["rows"][0]["run_id"]
+        run_file = server.OUTPUTS / "evaluation" / str(self.owner) / f"{run_id}.json"
+        result = json.loads(run_file.read_text(encoding="utf-8"))
+        result.pop("slides")
+        run_file.write_text(json.dumps(result), encoding="utf-8")
+        saved = self.client.get(f"/api/evaluation/benchmarks/{benchmark_id}/plan/{run_id}")
         self.assertEqual(saved.status_code, 200)
         self.assertTrue(saved.json()["pyramid"]["question"].endswith("?"))
+        self.assertTrue(saved.json()["slides"])
+        self.assertTrue(saved.json()["slides"][0]["content"])
+        count_questions = lambda tree: 1 + sum(count_questions(child) for child in tree.get("children", []))
+        self.assertEqual(state["rows"][0]["question_count"], count_questions(saved.json()["pyramid"]))
+        history = self.client.get("/api/history")
+        self.assertEqual(history.status_code, 200, history.text)
+        saved_run = next(run for run in history.json()["runs"] if run["id"] == run_id)
+        self.assertEqual(saved_run["approach"], "local")
+        reopened = self.client.get(f"/api/history/{run_id}")
+        self.assertEqual(reopened.status_code, 200, reopened.text)
+        self.assertTrue(reopened.json()["slides"])
         return benchmark_id
 
     def test_blind_ratings_unlock_only_after_every_reviewer_submits(self):

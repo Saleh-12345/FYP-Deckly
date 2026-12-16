@@ -112,12 +112,13 @@ function initializeBenchmarkForm(state, methods, config) {
     options(fields.provider, [], "No provider keys available");
     help.textContent = "No provider API keys are configured. Local-only can run without a key; Single prompt, Stepwise, and Hybrid methods need a provider key. Add one to .env and restart the app to enable them.";
   } else {
-    help.textContent = "Choose a PowerPoint, slide range, and one or more methods. Model-based methods use the selected provider and pinned model; Local-only makes no model calls.";
+    help.textContent = "Upload a file, choose a page/slide range, and select methods. Model-based methods use the pinned provider and model; Local-only makes no model calls.";
   }
+  fields.source.closest("label").hidden = !config.sample;
   if (supported.has("gemini")) fields.provider.value = "gemini";
   if (config.sample) {
     fields.source.append(new Option("APSP sample deck", "sample"));
-    fields.source.value = "sample";
+    fields.source.value = "upload";
   }
   for (const id of config.methods) {
     const input = node("input");
@@ -172,7 +173,10 @@ function initializeBenchmarkForm(state, methods, config) {
   };
   fields.provider.addEventListener("change", setModel);
   fields.source.addEventListener("change", syncSource);
-  fields.file.addEventListener("change", syncSource);
+  fields.file.addEventListener("change", () => {
+    $("evaluation-file-name").textContent = fields.file.files[0]?.name || "No file selected";
+    syncSource();
+  });
   fields.section.addEventListener("change", applySection);
   for (const range of [fields.first_slide, fields.last_slide]) {
     range.addEventListener("input", () => { fields.section.value = ""; });
@@ -245,6 +249,7 @@ function renderMetrics(batch, methods) {
       {key: "status", label: "Status", value: row => ({success: 0, fallback: 1, failed: 2}[row.status] ?? 3)},
       {key: "time", label: "Time", title: "Total elapsed time", value: row => row.total_seconds},
       {key: "calls", label: "Attempts", title: "Model requests", value: row => row.request_count},
+      {key: "question_count", label: "Questions", title: "Generated question count, including the main question", value: row => row.question_count},
       {key: "input_tokens", label: "Input tokens", title: "Input token count; marked partial when usage data is incomplete", value: row => row.input_tokens},
       {key: "output_tokens", label: "Output tokens", title: "Output token count; marked partial when usage data is incomplete", value: row => row.output_tokens},
       {key: "prompt_bytes", label: "Prompt bytes", value: row => row.prompt_bytes},
@@ -323,6 +328,7 @@ function renderMetrics(batch, methods) {
       const values = [
         {text: seconds(row.total_seconds), tone: "neutral"},
         {text: row.request_count ?? "—", tone: "neutral"},
+        {text: row.question_count_unavailable ? "Unavailable" : row.question_count ?? "—", tone: "neutral"},
         tokenMetric(row.input_tokens),
         tokenMetric(row.output_tokens),
         {text: row.prompt_bytes ?? "—", tone: "neutral"},
@@ -402,6 +408,26 @@ function renderMetrics(batch, methods) {
     renderHeaders();
     renderRows();
     body.append(frame);
+
+    const missingCounts = runs.filter(row =>
+      row.question_count == null && !row.question_count_pending && !row.question_count_unavailable &&
+      ["success", "fallback"].includes(row.status) && row.run_id);
+    if (missingCounts.length) {
+      for (const row of missingCounts) row.question_count_pending = true;
+      Promise.all(missingCounts.map(async row => {
+        try {
+          const plan = await request(`/benchmarks/${batch.id}/plan/${row.run_id}`);
+          row.question_count = countPyramidQuestions(plan.pyramid);
+        } catch (error) {
+          row.question_count_unavailable = true;
+          console.error(`Could not load question count for ${row.run_id}.`, error);
+        } finally {
+          row.question_count_pending = false;
+        }
+      })).then(() => {
+        if (body.contains(frame)) renderRows();
+      });
+    }
   }
 }
 
@@ -411,16 +437,119 @@ function pressOnly(group, attribute, selected) {
   }
 }
 
+function countPyramidQuestions(tree) {
+  if (!tree) return 0;
+  return 1 + (tree.children || []).reduce((total, child) => total + countPyramidQuestions(child), 0);
+}
+
+function comparisonTreeMarkup(tree, level = 2) {
+  const item = node("li");
+  const headingLevel = Math.min(level + 2, 6);
+  item.append(node(`h${headingLevel}`, tree.question, `comparison-question comparison-question-level-${Math.min(level, 5)}`));
+  if (tree.ids?.length) item.append(sourceReferences(tree.ids));
+  const children = tree.children || [];
+  if (children.length) {
+    const list = node("ul");
+    for (const child of children) list.append(comparisonTreeMarkup(child, level + 1));
+    item.append(list);
+  }
+  return item;
+}
+
 function pyramidMarkup(tree) {
   if (!tree) return node("p", "This saved plan has no question pyramid.", "muted");
   const content = node("div", undefined, "comparison-pyramid");
-  content.append(node("p", tree.question, "comparison-root"));
+  const questionCount = countPyramidQuestions(tree);
+  content.append(node("p", `${questionCount} ${questionCount === 1 ? "question" : "questions"}`, "comparison-question-count"));
+  content.append(node("h3", tree.question, "comparison-root"));
   if (tree.setup) content.append(node("p", tree.setup, "question-setup"));
   const list = node("ul", undefined, "evaluation-tree");
-  for (const child of tree.children || []) list.append(treeMarkup(child));
+  for (const child of tree.children || []) list.append(comparisonTreeMarkup(child));
   if (list.childElementCount) content.append(list);
   if (tree.ids?.length) content.append(sourceReferences(tree.ids));
   return content;
+}
+
+function comparisonSlidesMarkup(slides) {
+  if (!Array.isArray(slides) || !slides.length) {
+    return node("p", "No slide content is available for this saved plan.", "muted");
+  }
+  const viewer = node("div", undefined, "slide-viewer comparison-slide-viewer");
+  const previous = node("button", "Previous slide", "slide-nav-arrow previous");
+  previous.type = "button";
+  previous.setAttribute("aria-label", "Previous slide");
+  const card = node("article", undefined, "slide-card comparison-slide-card");
+  const next = node("button", "Next slide", "slide-nav-arrow next");
+  next.type = "button";
+  next.setAttribute("aria-label", "Next slide");
+  const frame = node("div", undefined, "comparison-slide-frame");
+  const position = node("p", undefined, "comparison-slide-count");
+  const sourceDetails = node("details", undefined, "comparison-slide-details");
+  let current = 0;
+
+  function renderSlide() {
+    const slide = slides[current];
+    card.replaceChildren();
+    const topic = slide.topic || "";
+    const subtopic = slide.subtopic || "";
+    const title = slide.title || `Slide ${current + 1}`;
+    const normalize = value => value.trim().replace(/\s+/g, " ").toLowerCase();
+    const topicKey = normalize(topic);
+    const subtopicKey = normalize(subtopic);
+    const titleKey = normalize(title);
+    if (topic) card.append(node("p", topic, "slide-topic"));
+    if (subtopic && !["main idea", "overview", "key ideas", "additional content"].includes(subtopicKey)
+      && subtopicKey !== titleKey) {
+      card.append(node("p", subtopic, "slide-subtopic"));
+    }
+    card.append(node("h3", title, "comparison-slide-title"));
+    const content = node("ul", undefined, "comparison-slide-points");
+    const repeatedHeadings = new Set([topicKey, subtopicKey, titleKey].filter(Boolean));
+    const sourceItems = [];
+    for (const item of slide.content || []) {
+      const text = typeof item === "string" ? item : item.text;
+      if (text && !repeatedHeadings.has(normalize(text))) sourceItems.push(text.replace(/\s+/g, " ").trim());
+    }
+    const visibleItems = sourceItems.slice(0, 4);
+    for (const text of visibleItems) content.append(node("li", conciseSlideText(text)));
+    if (content.childElementCount) card.append(content);
+    sourceDetails.hidden = !sourceItems.some((text, index) => index >= visibleItems.length || conciseSlideText(text) !== text);
+    sourceDetails.replaceChildren();
+    if (!sourceDetails.hidden) {
+      sourceDetails.append(node("summary", `Full source text · ${sourceItems.length} points`));
+      const fullText = node("ul");
+      for (const text of sourceItems) fullText.append(node("li", text));
+      sourceDetails.append(fullText);
+    }
+    position.textContent = `Slide ${current + 1} of ${slides.length}`;
+    previous.disabled = current === 0;
+    next.disabled = current === slides.length - 1;
+  }
+
+  previous.addEventListener("click", () => {
+    if (current > 0) {
+      current -= 1;
+      renderSlide();
+    }
+  });
+  next.addEventListener("click", () => {
+    if (current < slides.length - 1) {
+      current += 1;
+      renderSlide();
+    }
+  });
+  viewer.append(previous, card, next);
+  frame.append(viewer, position, sourceDetails);
+  renderSlide();
+  return frame;
+}
+
+function conciseSlideText(value) {
+  const sentenceEnd = value.search(/[.!?](?:\s|$)/);
+  const sentence = sentenceEnd >= 0 ? value.slice(0, sentenceEnd + 1) : value;
+  if (sentence.length <= 120) return sentence;
+  const shortened = sentence.slice(0, 117).replace(/\s+\S*$/, "").trim();
+  return `${shortened}…`;
 }
 
 function initializeComparison(methods) {
@@ -474,6 +603,7 @@ function initializeComparison(methods) {
     await Promise.all(Object.entries(selects).map(async ([side, select]) => {
       const title = $("comparison-name-" + side);
       const article = $("comparison-content-" + side);
+      article.classList.toggle("comparison-scroll-slides", mode === "plan");
       const run = available.find(row => row.run_id === select.value);
       $("comparison-pane-" + side).hidden = !run;
       if (!run) return;
@@ -482,7 +612,7 @@ function initializeComparison(methods) {
       try {
         const plan = await getPlan(run.run_id);
         if (current !== revision) return;
-        article.replaceChildren(mode === "plan" ? node("pre", plan.plan_text) : pyramidMarkup(plan.pyramid));
+        article.replaceChildren(mode === "plan" ? comparisonSlidesMarkup(plan.slides) : pyramidMarkup(plan.pyramid));
         article.scrollTop = 0;
       } catch (error) {
         if (current === revision) article.replaceChildren(node("p", error.message));

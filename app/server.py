@@ -14,7 +14,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from app import accounts
-from app.evaluation_api import build_router
+from app.evaluation_api import build_router, read_json, saved_slides
 from app.metrics import save_metrics, summarize
 from app.llm import LLMError, providers_status
 from app.pipeline.extract import SUPPORTED_EXTENSIONS
@@ -124,49 +124,87 @@ def metrics():
 
 
 @app.get("/api/history")
-def history():
+def history(user=Depends(current_user)):
     """List saved transformations that can be reopened in the slide viewer."""
-    if not OUTPUTS.exists():
-        return {"runs": []}
     runs = []
     indexed = set()
-    for path in OUTPUTS.glob("*.meta.json"):
-        try:
-            item = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+
+    for output in (OUTPUTS, OUTPUTS / "evaluation" / str(user["id"])):
+        if not output.exists():
             continue
-        indexed.add(item.get("id"))
-        runs.append({key: item[key] for key in ("id", "filename", "transformed_at") if key in item})
-    # Include older saved transformations created before the history index existed.
-    for path in OUTPUTS.glob("*.json"):
-        if path.name.endswith((".meta.json", ".metrics.json")) or path.stem in indexed:
-            continue
-        try:
-            result = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            continue
-        if not result.get("slides"):
-            continue
-        runs.append({
-            "id": result.get("run_id") or path.stem,
-            "filename": result.get("source_name") or path.stem,
-            "transformed_at": result.get("transformed_at") or datetime.fromtimestamp(path.stat().st_mtime, timezone.utc).isoformat(),
-        })
+        for path in output.glob("*.meta.json"):
+            try:
+                item = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            run_id = item.get("id")
+            if not run_id or run_id in indexed:
+                continue
+            indexed.add(run_id)
+            run = {key: item[key] for key in ("id", "filename", "transformed_at") if key in item}
+            result_path = output / f"{run_id}.json"
+            try:
+                result = read_json(result_path)
+            except (OSError, ValueError):
+                result = {}
+            approach = (result.get("meta") or {}).get("approach") or result.get("approach")
+            if approach:
+                run["approach"] = approach
+            runs.append(run)
+
+        # Include older saved transformations created before the history index existed.
+        for path in output.glob("*.json"):
+            if path.name.endswith((".meta.json", ".metrics.json")) or path.stem in indexed:
+                continue
+            try:
+                result = read_json(path)
+            except (OSError, ValueError):
+                continue
+            if not result.get("slides"):
+                continue
+            run_id = result.get("run_id") or path.stem
+            indexed.add(run_id)
+            run = {
+                "id": run_id,
+                "filename": result.get("source_name") or path.stem,
+                "transformed_at": result.get("transformed_at") or datetime.fromtimestamp(path.stat().st_mtime, timezone.utc).isoformat(),
+            }
+            approach = (result.get("meta") or {}).get("approach") or result.get("approach")
+            if approach:
+                run["approach"] = approach
+            runs.append(run)
     runs.sort(key=lambda item: item["transformed_at"], reverse=True)
     return {"runs": runs}
 
 
 @app.get("/api/history/{run_id}")
-def history_result(run_id: str):
+def history_result(run_id: str, user=Depends(current_user)):
     if not re.fullmatch(r"[A-Za-z0-9_.-]+", run_id) or run_id in {".", ".."}:
         raise HTTPException(404, "Saved transformation not found.")
-    path = (OUTPUTS / f"{run_id}.json").resolve()
-    if path.parent != OUTPUTS.resolve() or not path.is_file():
+    outputs = OUTPUTS / "evaluation" / str(user["id"])
+    paths = [(OUTPUTS / f"{run_id}.json").resolve(), (outputs / f"{run_id}.json").resolve()]
+    path = next((candidate for candidate in paths if candidate.is_file()
+                 and candidate.parent in {OUTPUTS.resolve(), outputs.resolve()}), None)
+    if path is None:
         raise HTTPException(404, "Saved transformation not found.")
     try:
         result = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         raise HTTPException(404, "Saved transformation could not be read.")
+    if not result.get("slides") and path.parent == outputs.resolve():
+        for batch in (outputs / "benchmarks").glob("*"):
+            report = batch / "results.json"
+            if not report.is_file():
+                continue
+            try:
+                rows = read_json(report)
+            except (OSError, ValueError):
+                continue
+            row = next((item for item in rows if item["run_id"] == run_id
+                        and item["phase"] == "methods" and item["status"] in {"success", "fallback"}), None)
+            if row:
+                result["slides"] = saved_slides(batch, row, result)
+                break
     if not result.get("slides"):
         raise HTTPException(404, "This saved run has no slide cards.")
     return result

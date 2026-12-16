@@ -2,7 +2,7 @@
 
 DECKLY turns PowerPoint (`.ppt`/`.pptx`), PDF, and Word (`.docx`) lecture material into an engaging, question-led study deck. It extracts text, organizes the content into a question pyramid, checks that source units are not silently dropped, and saves each completed result for later viewing.
 
-PowerPoint images are preserved and text in them is read locally with RapidOCR. PDF and DOCX text and tables are extracted; scanned PDF pages and embedded DOCX images are not OCR-processed. Legacy `.ppt` conversion requires LibreOffice.
+PowerPoint images are preserved and text in them is read locally with RapidOCR. PDF and DOCX text and tables are extracted; scanned PDF pages and embedded DOCX images are not OCR-processed. Legacy `.ppt` files are converted with LibreOffice or, on Windows, Microsoft PowerPoint.
 
 ## Quick start
 
@@ -285,7 +285,7 @@ RapidOCR and ONNX Runtime are installed from `requirements.txt`. The first OCR r
 
 ### A file type cannot be read
 
-- `.ppt` conversion requires LibreOffice installed and available as `soffice` or `libreoffice` on `PATH`; alternatively save the file as `.pptx`.
+- `.ppt` conversion requires LibreOffice installed and available as `soffice` or `libreoffice` on `PATH`, or Microsoft PowerPoint on Windows; alternatively save the file as `.pptx`.
 - PDF extraction reads selectable text. Scanned/image-only pages are reported but are not OCR-processed.
 - DOCX extraction reads document paragraphs and tables. Embedded images are reported but are not extracted.
 
