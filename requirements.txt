@@ -2,6 +2,8 @@ fastapi
 uvicorn
 fastembed
 python-pptx
+pypdf
+python-docx
 httpx
 python-multipart
 playwright

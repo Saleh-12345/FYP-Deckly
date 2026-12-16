@@ -1,4 +1,5 @@
 import csv
+import hashlib
 import io
 import json
 import time
@@ -119,3 +120,42 @@ class EvaluationWorkflowTests(unittest.TestCase):
         self.assertEqual([item["deepseek_flash_attempts_without_usage"] for item in saved], [0, 0, 1, 1, 0])
         self.assertEqual([float(item[off_peak]) if item[off_peak] else None for item in exported],
                          [item[off_peak] for item in saved])
+
+    def test_exactly_repeated_upload_is_detected_by_content_hash(self):
+        payload = b"same uploaded presentation"
+        with patch.object(server, "run_deck", return_value={"slides": []}):
+            transformed = self.client.post("/api/run", data={"approach": "local"},
+                                           files={"file": ("lecture.pptx", payload)})
+        self.assertEqual(transformed.status_code, 200, transformed.text)
+
+        fingerprint = hashlib.sha256(payload).hexdigest()
+        checked = self.client.post("/api/uploads/check", json={"sha256": fingerprint})
+        self.assertEqual(checked.status_code, 200, checked.text)
+        self.assertEqual(checked.json(), {"duplicate": True})
+
+        different = self.client.post("/api/uploads/check", json={"sha256": hashlib.sha256(b"different").hexdigest()})
+        self.assertEqual(different.json(), {"duplicate": False})
+
+    def test_upload_route_accepts_each_supported_extension_and_rejects_others(self):
+        for extension in (".ppt", ".pptx", ".pdf", ".docx"):
+            with self.subTest(extension=extension), patch.object(server, "run_deck", return_value={"slides": []}):
+                response = self.client.post(
+                    "/api/run",
+                    data={"approach": "local"},
+                    files={"file": (f"lecture{extension}", b"test source")},
+                )
+                self.assertEqual(response.status_code, 200, response.text)
+
+        rejected = self.client.post(
+            "/api/run", data={"approach": "local"}, files={"file": ("lecture.txt", b"test source")}
+        )
+        self.assertEqual(rejected.status_code, 400)
+
+    def test_docx_benchmark_requires_single_document_range(self):
+        response = self.client.post(
+            "/api/evaluation/benchmarks",
+            data={"settings": '{"first_slide":1,"last_slide":2,"methods":["local"]}'},
+            files={"file": ("lecture.docx", b"test source")},
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("range 1–1", response.json()["detail"])

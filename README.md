@@ -1,8 +1,8 @@
 # DECKLY
 
-DECKLY turns a lecture PowerPoint (`.pptx`) into an engaging, question-led study deck. It extracts slide text and local images, organizes the content into a question pyramid, checks that source units are not silently dropped, and saves each completed result for later viewing.
+DECKLY turns PowerPoint (`.ppt`/`.pptx`), PDF, and Word (`.docx`) lecture material into an engaging, question-led study deck. It extracts text, organizes the content into a question pyramid, checks that source units are not silently dropped, and saves each completed result for later viewing.
 
-Text in images is read locally with RapidOCR. Original images and diagrams are preserved in the result and can be downloaded as a standalone HTML file.
+PowerPoint images are preserved and text in them is read locally with RapidOCR. PDF and DOCX text and tables are extracted; scanned PDF pages and embedded DOCX images are not OCR-processed. Legacy `.ppt` conversion requires LibreOffice.
 
 ## Quick start
 
@@ -117,7 +117,7 @@ Free provider limits and model availability change. DECKLY uses cached responses
 ## Using DECKLY
 
 1. Open <http://localhost:8000>.
-2. Choose or drag a `.pptx` file onto the upload area.
+2. Choose or drag a `.ppt`, `.pptx`, `.pdf`, or `.docx` file onto the upload area.
 3. Choose a method on the **Engineering** page:
    - **Single prompt**: sends the extracted content to the model once.
    - **Stepwise**: splits content into groups, then adds the higher-level question.
@@ -138,7 +138,7 @@ Long decks can take a minute or more. Transformed decks are stored locally as JS
 
 ## What happens to a deck
 
-1. `app/pipeline/extract.py` reads text, tables, and slide units from the PowerPoint.
+1. `app/pipeline/extract.py` reads text and tables from supported files; PowerPoint images are also preserved and OCR-processed.
 2. Each unit receives a stable ID such as `S4.2` (slide 4, unit 2).
 3. The selected approach builds a question-led pyramid.
 4. `app/pipeline/check_ids.py` rechecks every unit ID and attempts to place missing units.
@@ -210,7 +210,7 @@ The backend exposes:
 | Endpoint | Method | Purpose |
 | --- | --- | --- |
 | `/api/health` | GET | Check provider API-key status |
-| `/api/run` | POST | Upload `.pptx` and run a transformation |
+| `/api/run` | POST | Upload `.ppt`, `.pptx`, `.pdf`, or `.docx` and run a transformation |
 | `/api/history` | GET | List saved transformations |
 | `/api/history/{run_id}` | GET | Open one saved transformation |
 
@@ -225,7 +225,7 @@ http://localhost:8000/docs
 
 ## Evaluation
 
-Open **Engineering → Evaluation → Compare plans** to put two runs from the same benchmark side by side. The question pyramids appear first, with controls for the full slide plans and metrics. **Run benchmark** lets you upload a deck or select an APSP sample section, then choose the methods and an explicit model. Older saved runs keep their original questions.
+Open **Engineering → Evaluation → Compare plans** to put two runs from the same benchmark side by side. The question pyramids appear first, with controls for the full slide plans and metrics. **Run benchmark** lets you upload a supported file or select an APSP sample section, then choose the methods and an explicit model. For DOCX, use range 1–1; PDF ranges refer to pages. Older saved runs keep their original questions.
 
 Open **Quality review** to combine saved benchmarks with matching methods and model settings. Add each topic’s required concepts and learning dependencies, then create a review and share a different link with each reviewer. Reviewers can use their links on the same Deckly server without accounts. Each link shows the randomized plans and their source slides. Ratings stay editable until submitted, and the study owner can compare and export the results once everyone submits.
 
@@ -284,6 +284,12 @@ Then open <http://localhost:8001>.
 ### OCR is slow or missing
 
 RapidOCR and ONNX Runtime are installed from `requirements.txt`. The first OCR run may take longer while the local engine initializes. OCR is optional: original images remain available even when text recognition is unsuccessful.
+
+### A file type cannot be read
+
+- `.ppt` conversion requires LibreOffice installed and available as `soffice` or `libreoffice` on `PATH`; alternatively save the file as `.pptx`.
+- PDF extraction reads selectable text. Scanned/image-only pages are reported but are not OCR-processed.
+- DOCX extraction reads document paragraphs and tables. Embedded images are reported but are not extracted.
 
 
 ## Full-context provider evaluation and metrics

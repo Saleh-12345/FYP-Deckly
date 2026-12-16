@@ -111,7 +111,7 @@ def save_run(user_id, filename, data, approach, result):
     run_id = uuid.uuid4().hex[:12]
     folder = UPLOAD_DIR / str(user_id)
     folder.mkdir(parents=True, exist_ok=True)
-    path = folder / (run_id + ".pptx")
+    path = folder / (run_id + Path(filename).suffix.lower())
     path.write_bytes(data)
     with closing(_db()) as c:
         c.execute("INSERT INTO runs VALUES(?,?,?,?,?,?,?)",

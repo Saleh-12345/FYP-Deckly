@@ -34,15 +34,15 @@
 
 ### 1.1 Purpose
 
-This document defines the requirements for Deckly, a local web application that turns a Microsoft PowerPoint (`.pptx`) lecture deck into a question-led study plan. It distinguishes implemented MVS behavior from in-progress verification and planned work.
+This document defines the requirements for Deckly, a local web application that turns PowerPoint (`.ppt`/`.pptx`), PDF, or Word (`.docx`) lecture material into a question-led study plan. It distinguishes implemented MVS behavior from in-progress verification and planned work.
 
 ### 1.2 Scope
 
 Deckly shall:
 
-- accept a `.pptx` upload;
-- extract slide text, table text, grouped shapes, and picture content;
-- preserve embedded pictures and attempt local OCR through RapidOCR;
+- accept `.ppt`, `.pptx`, `.pdf`, and `.docx` uploads;
+- extract PowerPoint text/tables/grouped shapes and picture content, PDF page text, and DOCX paragraph/table text;
+- preserve PowerPoint pictures and attempt local OCR through RapidOCR; report that scanned PDF pages and DOCX images are not OCR-processed;
 - build a question pyramid using a selected method;
 - validate source-unit placement and formula/term retention;
 - create a text slide plan using a local or LLM planner;
@@ -71,7 +71,7 @@ The MVS does not require a rendered `.pptx` study deck, course-wide aggregation,
 
 ```mermaid
 flowchart LR
-  U[Browser] -->|PPTX upload| API[FastAPI]
+  U[Browser] -->|PPT/PPTX/PDF/DOCX upload| API[FastAPI]
   API --> EX[Extraction and OCR]
   EX --> PY[Pyramid method]
   PY --> VC[Coverage and detail validation]
@@ -107,7 +107,8 @@ The baseline before tuning is **Single prompt**. The remaining approaches are co
 
 - Python 3.10+; FastAPI and uvicorn.
 - Static browser UI.
-- `python-pptx` for extraction and RapidOCR/ONNX Runtime for optional local OCR.
+- `python-pptx` for PowerPoint extraction; `pypdf` for PDF; `python-docx` for DOCX; RapidOCR/ONNX Runtime for optional local OCR.
+- LibreOffice (`soffice` or `libreoffice` on `PATH`) is required to convert legacy `.ppt` files to `.pptx`.
 - FastEmbed for MiniLM embedding methods.
 - Optional providers: OpenRouter, Gemini, Groq, Mistral, and OpenCode.
 - `.env` for provider keys and model overrides.
@@ -135,7 +136,8 @@ The baseline before tuning is **Single prompt**. The remaining approaches are co
 |---|---|---:|---|
 | `/api/auth/register`, `/api/auth/login`, `/api/auth/logout`, `/api/auth/me` | POST/GET | Account and cookie sessions | Implemented |
 | `/api/health` | GET | Configured-provider status | Implemented |
-| `/api/run` | POST | Upload `.pptx` and select an approach | Implemented |
+| `/api/run` | POST | Upload `.ppt`, `.pptx`, `.pdf`, or `.docx` and select an approach | Implemented |
+| `/api/uploads/check` | POST | Check whether a successful upload has the same SHA-256 fingerprint | Implemented |
 | `/api/history`, `/api/history/{run_id}` | GET | List/open saved runs | Implemented |
 | `/api/metrics` | GET | Saved run and request metrics | Implemented |
 | `/api/evaluation/benchmarks` | POST/GET | Start/list benchmarks | Implemented |
@@ -153,9 +155,9 @@ Priorities: **Must-Have** is required for the Mid Defense MVS; **Should-Have** i
 
 | ID | Requirement | Priority | Status | Verification |
 |---|---|---|---|---|
-| FR-1 | Accept exactly one `.pptx` and return 400 for unsupported/empty input. | Must-Have | In Progress / MVS | TC-01 |
-| FR-2 | Extract text/table/group units and assign stable `S{slide}.{n}` IDs. | Must-Have | Implemented | TC-02 |
-| FR-3 | Preserve pictures and attempt local OCR without dropping visuals on OCR failure. | Should-Have | Implemented | TC-03 |
+| FR-1 | Accept one `.ppt`, `.pptx`, `.pdf`, or `.docx` and return 400 for unsupported input. | Must-Have | Implemented | TC-01 |
+| FR-2 | Extract PowerPoint slide text/tables/groups, PDF page text, and DOCX paragraph/table text into stable units; benchmark ranges use page/slide numbers, with DOCX fixed to 1–1. | Must-Have | Implemented | TC-02 |
+| FR-3 | Preserve PowerPoint pictures and attempt local OCR without dropping visuals on OCR failure; report unsupported image-only content in PDF/DOCX. | Should-Have | Implemented with format limits | TC-03 |
 | FR-4 | Never silently omit a slide lacking readable text; return a placeholder unit. | Must-Have | Implemented | TC-04 |
 | FR-5 | Detect formulas and bold terms for retention checking. | Must-Have | Implemented | TC-05 |
 | FR-6 | Implement Single prompt as the full-deck LLM baseline. | Must-Have | Implemented | TC-06 |
@@ -189,7 +191,7 @@ Priorities: **Must-Have** is required for the Mid Defense MVS; **Should-Have** i
 | ID | Requirement | Measurable target | Status |
 |---|---|---|---|
 | NFR-1 | **Security:** API keys exist only in `.env` or environment variables and are not returned by APIs. | 0 key values in repository files, API responses, and logs tested. | In Progress / MVS |
-| NFR-2 | **Upload security:** reject unsupported files and limit benchmark uploads. | 100% of non-`.pptx` uploads return 400; benchmark payload >30 MB returns 400. | Implemented in current routes |
+| NFR-2 | **Upload security:** reject unsupported files and limit benchmark uploads. | 100% of unsupported extensions return 400; benchmark payload >30 MB returns 400. | Implemented in current routes |
 | NFR-3 | **Network exposure:** document and use loopback binding for local MVS. | Default launch is `127.0.0.1:8000`; hosted deployment needs auth/TLS. | Implemented/configurable |
 | NFR-4 | **Privacy:** uploaded deck content is disclosed before external-provider use. | README/UI states third-party provider transmission; no provider call is made by Local-only. | In Progress / MVS |
 | NFR-5 | **Data protection:** passwords use scrypt; sessions use random tokens and expire in 14 days. | Account test verifies wrong-password rejection and session/owner behavior. | Implemented |
@@ -199,11 +201,11 @@ Priorities: **Must-Have** is required for the Mid Defense MVS; **Should-Have** i
 | NFR-9 | **Cache correctness:** normal mode may cache disk responses; pinned benchmarks must bypass cache. | Pinned test makes zero cache hits and rejects model mismatch. | Implemented |
 | NFR-10 | **Performance:** report, rather than promise, total and per-stage timing. | Each run/benchmark records extraction, question-tree, validation, plan, request, retry, and bottleneck timings. | Implemented |
 | NFR-11 | **Performance:** Local-only transformation shall make zero provider requests. | TC-11 records `request_count = 0`; no provider key is required. | Implemented |
-| NFR-12 | **Usability:** primary upload-to-result flow shall require no technical controls. | Test: a student opens Home, selects one `.pptx`, selects a method, and clicks Transform. | In Progress / MVS |
+| NFR-12 | **Usability:** primary upload-to-result flow shall require no technical controls. | Test: a student opens Home, selects one supported file, selects a method, and clicks Transform. | In Progress / MVS |
 | NFR-13 | **Maintainability:** prompts and methods are modular and text-backed. | Each method implementation is separate; prompts live in `app/prompts/`. | Implemented |
 | NFR-14 | **Maintainability:** benchmark metrics remain reproducible. | A report pins provider/model/endpoint/output limit; cache is bypassed for pinned runs. | Implemented |
 | NFR-15 | **Ethical use:** output is identified as a study aid, not a factual-validation or grading system. | SRS/UI documentation identifies coverage and missed-detail limitations. | In Progress / MVS |
-| NFR-16 | **Legal/IP:** only user-authorized PPTX content is processed; provider terms and library licenses are reviewed. | Upload policy and third-party provider notice documented; [final license review pending]. | Planned at submission level |
+| NFR-16 | **Legal/IP:** only user-authorized supported document content is processed; provider terms and library licenses are reviewed. | Upload policy and third-party provider notice documented; [final license review pending]. | Planned at submission level |
 | NFR-17 | **Quality:** the MVS shall report source coverage and exact detail misses for every completed run. | `ids`, `missing`, `details_missed`, and quality fields are present or the run is failed. | Implemented |
 | NFR-18 | **Measurement target:** placement, detail, and engagement benchmarks require measured evidence before numeric acceptance targets are claimed. | [Target values and number of decks/raters to confirm after benchmark]. | Planned |
 
@@ -211,7 +213,7 @@ Priorities: **Must-Have** is required for the Mid Defense MVS; **Should-Have** i
 
 | ID | Actor | Flow | Exceptions | Requirements |
 |---|---|---|---|---|
-| UC-1 | Student | Upload `.pptx`, choose method, transform, open result. | Invalid file 400; provider failure 502; no units 400. | FR-1–FR-15 |
+| UC-1 | Student | Upload `.ppt`, `.pptx`, `.pdf`, or `.docx`, choose method, transform, open result. | Unsupported file 400; `.ppt` without LibreOffice reports its requirement; provider failure 502; no units 400. | FR-1–FR-15 |
 | UC-2 | Researcher | Start benchmark, select repeats/model/method, inspect CSV/JSON. | Missing key, unpinned model, duplicate method, or active job rejection. | FR-22–FR-24 |
 | UC-3 | Review owner | Create blind review from successful benchmark plans. | Incomplete benchmark or mismatched settings 400. | FR-25 |
 | UC-4 | Reviewer | Open bearer-link task, rate plans and submit. | Results remain locked until every invite submits. | FR-25 |
@@ -219,17 +221,16 @@ Priorities: **Must-Have** is required for the Mid Defense MVS; **Should-Have** i
 
 ## 7. Requirement-to-Test Traceability
 
-Test run on 16 December 2026: **9 of 10 repository tests passed; 1 failed**.
+Latest local test run: **17 repository tests passed; 0 failed**.
 
-- Failure: `test_blind_ratings_unlock_only_after_every_reviewer_submits` returned benchmark state `interrupted` instead of `finished`; it is currently a failing integration workflow and is not counted as passed.
 - Test suite: `python -m unittest discover -s tests -v`.
 
 | Test ID | Linked requirements | Level | Repository test/action | Pass/fail criteria | Status |
 |---|---|---|---|---|---|
-| TC-01 | FR-1, NFR-2 | Integration | `/api/run` extension/invalid-file validation | Unsupported `.pptx` only; clear 400 response. No crash. | Not directly asserted; route code exists |
-| TC-02 | FR-2, FR-4 | Unit/integration | Run 2-unit/slide source through extraction/pipeline tests | IDs placed and no slide silently omitted. | Implemented by code; partial suite coverage |
+| TC-01 | FR-1, NFR-2 | Integration | `test_upload_route_accepts_each_supported_extension_and_rejects_others` | Four supported extensions accepted; unsupported extensions return clear 400. | Passed |
+| TC-02 | FR-2, FR-4 | Unit/integration | `test_pdf_extracts_text_and_respects_page_range`; `test_docx_extracts_paragraphs_tables_and_bold_terms` | Text and tables become stable source units; requested PDF page range is honored. | Passed for PDF/DOCX; PPTX has partial suite coverage |
 | TC-03 | FR-3 | Unit | Picture/OCR extraction test | Visual preserved; OCR warning/error is not fatal. | Not started |
-| TC-04 | FR-4 | Unit | Textless-slide extraction test | Placeholder unit returned. | Not started |
+| TC-04 | FR-4 | Unit | `test_pdf_without_selectable_text_returns_page_placeholder` | Textless PDF page returns an explicit placeholder and warning. | Passed for PDF; PPTX slide placeholder not directly tested |
 | TC-05 | FR-5, FR-14 | Unit | Seed formula/term retention test | Missed formula/term is listed in `details_missed`. | Not started |
 | TC-06 | FR-6 | Unit/integration | `test_local_pipeline_and_quality_metrics`/single modules | Valid question pyramid and quality metrics. | Single itself not run live; local quality passed |
 | TC-07 | FR-7 | Unit/integration | Stepwise implementation; no direct repository test | Valid hierarchy and coverage report. | Not started |
@@ -247,11 +248,11 @@ Test run on 16 December 2026: **9 of 10 repository tests passed; 1 failed**.
 | TC-19 | FR-20 | Integration | `/api/health` provider status | Boolean key status matches environment. | Not started |
 | TC-20 | FR-21 | Unit/integration | Provider retry/cache implementation | Normal cache hit avoids call; provider fallback is bounded. | Partial implementation; no full test |
 | TC-21 | FR-22 | Unit | `test_pinned_run_rejects_a_substituted_model_and_bypasses_cache` | Model mismatch raises; cache bypass and served model are recorded. | Passed |
-| TC-22 | FR-23 | Integration/system | Local benchmark workflow plus CSV/JSON export | Benchmark finishes and exports `results.csv`/`results.json`. | Partial; workflow currently fails in test |
+| TC-22 | FR-23 | Integration/system | Local benchmark workflow plus CSV/JSON export | Benchmark finishes and exports `results.csv`/`results.json`. | Passed |
 | TC-23 | FR-24 | Unit | Planner A/B implementation | Both local and LLM planners compare same pyramid. | Not started |
-| TC-24 | FR-25 | Integration | Blind review end-to-end test | Every reviewer submits before unlock; evidence required for issues. | Failed in current suite |
+| TC-24 | FR-25 | Integration | `test_blind_ratings_unlock_only_after_every_reviewer_submits` | Every reviewer submits before unlock; evidence required for issues. | Passed |
 | TC-25 | FR-26 | Unit/integration | Auth/storage implementation; no direct suite view | Registration/session/token and owner isolation meet tests. | Not started by suite |
-| TC-26 | FR-26, NFR-5 | Integration | Owner isolation in evaluation workflow | User cannot read another owner's benchmark/review. | Partially asserted after first workflow failure |
+| TC-26 | FR-26, NFR-5 | Integration | Owner isolation in evaluation workflow | User cannot read another owner's benchmark/review. | Partially asserted in passing workflow |
 | TC-27 | NFR-8 | Integration | Mock provider failures | Bounded fallback or clear provider error. | Not started |
 | TC-28 | NFR-10, NFR-11 | Unit | Bottleneck/retry metric test | Retry wait differs from request time; bottleneck stage recorded. | Passed |
 | TC-29 | NFR-1 | Security | Secret scan and key-in-response review | No real API key in repository/results/responses. | Not started |
@@ -265,11 +266,11 @@ Test run on 16 December 2026: **9 of 10 repository tests passed; 1 failed**.
 
 | Status | Count |
 |---|---:|
-| Passed repository tests | 9 |
-| Failed repository test | 1 |
+| Passed repository tests | 17 |
+| Failed repository test | 0 |
 | Partial/not started or planned verification | 24 rows include partial, not started, or planned cases |
 
-The suite's 9 passed tests include local pipeline quality, hybrid hydration/nested branches, coverage cleanup, curiosity question replacement, pinned model mismatch/cache bypass, bottleneck metrics, and unpinned benchmark validation. This section does not claim real-provider or benchmark success that was not executed.
+The suite's 17 passed tests include PDF/DOCX extraction, API extension validation, local pipeline quality, hybrid hydration/nested branches, coverage cleanup, pinned model mismatch/cache bypass, benchmark workflow, blind-review submission, and unpinned benchmark validation. This section does not claim real-provider performance or real-deck quality results.
 
 ## 8. Change Log Since Proposal Defense
 

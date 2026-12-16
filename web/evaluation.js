@@ -103,10 +103,16 @@ function initializeBenchmarkForm(state, methods, config) {
   const form = $("evaluation-run-form");
   const fields = form.elements;
   const status = $("evaluation-run-status");
+  const help = $("evaluation-run-help");
   const submit = form.querySelector('button[type="submit"]');
   const supported = new Map(config.providers.map(item => [item.id, item.model]));
   options(fields.provider, config.providers.map(item => [item.id, item.id === "gemini" ? "Gemini" : item.id]));
-  if (!supported.size) options(fields.provider, [], "No provider keys available");
+  if (!supported.size) {
+    options(fields.provider, [], "No provider keys available");
+    help.textContent = "No provider API keys are configured. Local-only can run without a key; Single prompt, Stepwise, and Hybrid methods need a provider key. Add one to .env and restart the app to enable them.";
+  } else {
+    help.textContent = "Choose a PowerPoint, slide range, and one or more methods. Model-based methods use the selected provider and pinned model; Local-only makes no model calls.";
+  }
   if (supported.has("gemini")) fields.provider.value = "gemini";
   if (config.sample) {
     fields.source.append(new Option("APSP sample deck", "sample"));
@@ -140,6 +146,10 @@ function initializeBenchmarkForm(state, methods, config) {
     fields.model.value = current === "openrouter/free" ? "" : current || "";
     syncProvider();
   };
+  const fileExtension = name => {
+    const index = name.lastIndexOf(".");
+    return index < 0 ? "" : name.slice(index).toLowerCase();
+  };
   const applySection = () => {
     if (fields.section.value) {
       [fields.first_slide.value, fields.last_slide.value] = fields.section.value.split("-");
@@ -150,14 +160,18 @@ function initializeBenchmarkForm(state, methods, config) {
     $("evaluation-section").hidden = !sample;
     $("evaluation-upload").hidden = sample;
     fields.file.required = !sample;
+    const singleDocument = !sample && fields.file.files[0]
+      && fileExtension(fields.file.files[0].name) === ".docx";
+    fields.first_slide.disabled = fields.last_slide.disabled = Boolean(singleDocument);
     if (sample) applySection();
     else {
       fields.first_slide.value = "1";
-      fields.last_slide.value = "10";
+      fields.last_slide.value = singleDocument ? "1" : "10";
     }
   };
   fields.provider.addEventListener("change", setModel);
   fields.source.addEventListener("change", syncSource);
+  fields.file.addEventListener("change", syncSource);
   fields.section.addEventListener("change", applySection);
   for (const range of [fields.first_slide, fields.last_slide]) {
     range.addEventListener("input", () => { fields.section.value = ""; });

@@ -38,6 +38,7 @@ const METHODS = {
   single: "Single prompt", stepwise: "Stepwise", hybrid: "Title Hybrid",
   embedding: "Embedding Hybrid", retrieval: "Retrieval Hybrid", local: "Local-only",
 };
+const SUPPORTED_EXTENSIONS = [".ppt", ".pptx", ".pdf", ".docx"];
 
 function el(tag, cls, text) {
   const node = document.createElement(tag);
@@ -168,8 +169,8 @@ function initHome() {
   };
 
   function showFile(file) {
-    $("drop-title").textContent = file ? file.name : "Choose a .pptx file";
-    $("drop-hint").textContent = file ? (file.size / 1048576).toFixed(1) + " MB, click to change" : "or drag it here";
+    $("drop-title").textContent = file ? file.name : "Upload a file";
+    $("drop-hint").textContent = file ? (file.size / 1048576).toFixed(1) + " MB · ready to upload · click to change" : "or drag it here";
     drop.classList.toggle("has-file", !!file);
   }
   fileInput.addEventListener("change", () => showFile(fileInput.files[0]));
@@ -178,7 +179,9 @@ function initHome() {
   drop.addEventListener("drop", (ev) => {
     const file = ev.dataTransfer.files[0];
     if (!file) return;
-    if (!file.name.toLowerCase().endsWith(".pptx")) return setStatus("Only .pptx files are supported.", true);
+    if (!SUPPORTED_EXTENSIONS.includes(fileExtension(file.name))) {
+      return setStatus("Supported file types are .ppt, .pptx, .pdf, and .docx.", true);
+    }
     const dt = new DataTransfer();
     dt.items.add(file);
     fileInput.files = dt.files;
@@ -188,16 +191,30 @@ function initHome() {
   form.addEventListener("submit", async (ev) => {
     ev.preventDefault();
     const file = fileInput.files[0];
-    if (!file) return setStatus("Choose a .pptx file first.", true);
+    if (!file) return setStatus("Choose a PowerPoint, PDF, or Word file first.", true);
+    if (!SUPPORTED_EXTENSIONS.includes(fileExtension(file.name))) {
+      return setStatus("Supported file types are .ppt, .pptx, .pdf, and .docx.", true);
+    }
     const body = new FormData();
     body.append("file", file);
     body.append("approach", getMethod());
     runBtn.disabled = true;
     const t0 = Date.now();
-    const tick = () => setStatus("Working on it… " + Math.round((Date.now() - t0) / 1000) + "s. Big decks can take a minute or two.");
+    const tick = () => setStatus("Processing… " + Math.round((Date.now() - t0) / 1000) + "s.");
     tick();
     timer = setInterval(tick, 1000);
     try {
+      const digest = await crypto.subtle.digest("SHA-256", await file.arrayBuffer());
+      const sha256 = [...new Uint8Array(digest)].map(byte => byte.toString(16).padStart(2, "0")).join("");
+      const check = await fetch("api/uploads/check", {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({sha256}),
+      });
+      if (check.status === 401) return location.replace(loginUrl());
+      const duplicateResult = await check.json().catch(() => ({}));
+      if (!check.ok) throw new Error(duplicateResult.detail || "Could not check whether this deck was uploaded before.");
+      const duplicate = duplicateResult.duplicate === true;
       const res = await fetch("api/run", { method: "POST", body });
       if (res.status === 401) return location.replace(loginUrl());
       const data = await res.json().catch(() => ({}));
@@ -207,7 +224,10 @@ function initHome() {
         visuals: data.visuals || [],
         pyramid: data.pyramid,
       }));
-      window.location.assign("result.html");
+      const resultUrl = new URL("result.html", location.href);
+      resultUrl.searchParams.set("uploaded", "success");
+      if (duplicate) resultUrl.searchParams.set("duplicate", "1");
+      window.location.assign(resultUrl.href);
     } catch (err) {
       setStatus(err.message || "Could not reach the server. Is it running?", true);
     } finally {
@@ -222,7 +242,20 @@ function initHome() {
   }
 }
 
+function fileExtension(name) {
+  const index = name.lastIndexOf(".");
+  return index < 0 ? "" : name.slice(index).toLowerCase();
+}
+
 function initResult() {
+  const resultParams = new URLSearchParams(location.search);
+  if (resultParams.get("uploaded") === "success") {
+    const status = $("result-upload-status");
+    status.hidden = false;
+    status.textContent = resultParams.get("duplicate") === "1"
+      ? "Previously uploaded deck processed successfully again."
+      : "Deck uploaded and processed successfully.";
+  }
   let data;
   try {
     data = demo ? DEMO : JSON.parse(sessionStorage.getItem("cne:result") || "null");

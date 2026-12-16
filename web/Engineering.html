@@ -16,7 +16,7 @@
           <a href="index.html">Home</a>
           <a href="result.html">Results</a>
           <a href="Engineering.html" aria-current="page">Engineering</a>
-          <a href="Engineering.html?evaluation" id="evaluation-link">Evaluation</a>
+          <a href="Engineering.html?evaluation#compare" id="evaluation-link">Evaluation</a>
         </div>
       </nav>
       <h1 id="engineering-heading">Engineering</h1>
@@ -115,16 +115,17 @@
     <div id="evaluation-benchmarks" hidden>
       <section class="panel evaluation-panel">
         <h2>Run a same-model benchmark</h2>
+        <p id="evaluation-run-help" class="muted" role="status" aria-live="polite"></p>
         <form id="evaluation-run-form" class="evaluation-form">
           <fieldset class="evaluation-fields">
             <legend>Slides</legend>
             <label>Deck
               <select name="source" id="evaluation-deck">
-                <option value="upload">Upload a PowerPoint</option>
+                <option value="upload">Upload a file</option>
               </select>
             </label>
-            <label id="evaluation-upload">PowerPoint file
-              <input name="file" type="file" accept=".pptx">
+            <label id="evaluation-upload">PowerPoint, PDF, or Word file
+              <input name="file" type="file" accept=".ppt,.pptx,.pdf,.docx">
             </label>
             <label id="evaluation-section" hidden>Sample section
               <select name="section">
@@ -134,8 +135,8 @@
               </select>
             </label>
             <div class="evaluation-grid">
-              <label>First slide<input type="number" name="first_slide" min="1" value="1" required></label>
-              <label>Last slide<input type="number" name="last_slide" min="1" value="10" required></label>
+              <label>First page/slide<input type="number" name="first_slide" min="1" value="1" required></label>
+              <label>Last page/slide<input type="number" name="last_slide" min="1" value="10" required></label>
             </div>
           </fieldset>
           <fieldset id="evaluation-methods">
