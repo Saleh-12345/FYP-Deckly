@@ -32,7 +32,21 @@ def opening(units):
                 "Suppose only one more vertex is allowed as a stop. Which of the distances could improve?")
     topic = next((title for title in titles if title and not re.fullmatch(
         r"slide \d+|overview|introduction|agenda|outline|lecture roadmap", title, re.I)), "")
-    return (question_for(topic, text), "")
+    return (question_for(topic, text), _prediction_setup(topic, text))
+
+
+def _prediction_setup(topic, text):
+    """A grounded 'think first' prompt for any subject, not only the sample decks."""
+    if re.search(r"\b(?:advantage|benefit|trade[- ]?off|pros? and cons?|limitation|drawback|versus|compared? (?:to|with))\b", text):
+        return "Before reading, predict which approach wins and where it falls short."
+    if re.search(r"\b(?:cause|because|lead to|result(?:s|ed)? in|consequence|effect of|impact of)\b", text):
+        return "Before the explanation, predict what causes this and what follows from it."
+    if re.search(r"\b(?:step|process|procedure|algorithm|method|how to|stage|phase|pipeline)\b", text):
+        return "Before the steps, predict which one is easiest to get wrong."
+    topic = re.sub(r"\s+", " ", topic).strip(" .:")
+    if topic and not re.fullmatch(r"slide \d+", topic, re.I):
+        return f"Before the details, predict what makes {topic[:90]} harder than it first looks."
+    return ""
 
 
 def question_for(title, evidence=""):
