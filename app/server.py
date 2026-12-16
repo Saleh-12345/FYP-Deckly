@@ -1,7 +1,7 @@
 """Web routes. Run from the project root: python -m uvicorn app.server:app --port 8000"""
+import hashlib
 import json
 import re
-import shutil
 import tempfile
 import uuid
 import time
@@ -11,12 +11,13 @@ from typing import Optional
 
 from fastapi import Cookie, Depends, FastAPI, File, Form, HTTPException, Response, UploadFile
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app import accounts
 from app.evaluation_api import build_router
 from app.metrics import save_metrics, summarize
 from app.llm import LLMError, providers_status
+from app.pipeline.extract import SUPPORTED_EXTENSIONS
 from app.pipeline.run_deck import NotBuilt, run_deck
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -29,6 +30,10 @@ class Creds(BaseModel):
     email: str
     password: str
     name: str = ""
+
+
+class UploadFingerprint(BaseModel):
+    sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
 
 
 def current_user(session: Optional[str] = Cookie(default=None)):
@@ -91,6 +96,19 @@ def health():
     return {"providers": providers_status()}
 
 
+@app.post("/api/uploads/check")
+def check_upload(fingerprint: UploadFingerprint):
+    """Report whether this exact deck has a saved successful transformation."""
+    for path in OUTPUTS.glob("*.meta.json"):
+        try:
+            metadata = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if metadata.get("source_sha256") == fingerprint.sha256:
+            return {"duplicate": True}
+    return {"duplicate": False}
+
+
 @app.get("/api/metrics")
 def metrics():
     """Return saved run metrics, including failed pipeline attempts."""
@@ -118,7 +136,7 @@ def history():
         except (OSError, ValueError):
             continue
         indexed.add(item.get("id"))
-        runs.append(item)
+        runs.append({key: item[key] for key in ("id", "filename", "transformed_at") if key in item})
     # Include older saved transformations created before the history index existed.
     for path in OUTPUTS.glob("*.json"):
         if path.name.endswith((".meta.json", ".metrics.json")) or path.stem in indexed:
@@ -156,12 +174,19 @@ def history_result(run_id: str):
 
 @app.post("/api/run")
 def run(file: UploadFile = File(...), approach: str = Form("single")):
-    if not (file.filename or "").lower().endswith(".pptx"):
-        raise HTTPException(400, "Only .pptx files are supported.")
+    extension = Path(file.filename or "").suffix.casefold()
+    if extension not in SUPPORTED_EXTENSIONS:
+        raise HTTPException(400, "Supported file types are .ppt, .pptx, .pdf, and .docx.")
+    source_hash = hashlib.sha256()
     with tempfile.TemporaryDirectory() as tmp:
-        path = Path(tmp) / "deck.pptx"
+        path = Path(tmp) / f"deck{extension}"
         with path.open("wb") as f:
-            shutil.copyfileobj(file.file, f)
+            while True:
+                chunk = file.file.read(1024 * 1024)
+                if not chunk:
+                    break
+                source_hash.update(chunk)
+                f.write(chunk)
         stats = {"tokens": 0, "calls": 0, "providers": []}
         run_id = uuid.uuid4().hex
         started = time.perf_counter()
@@ -186,7 +211,12 @@ def run(file: UploadFile = File(...), approach: str = Form("single")):
     result["transformed_at"] = datetime.now(timezone.utc).isoformat()
     OUTPUTS.mkdir(parents=True, exist_ok=True)
     (OUTPUTS / f"{run_id}.json").write_text(json.dumps(result, ensure_ascii=False, indent=1), encoding="utf-8")
-    history_item = {"id": run_id, "filename": result["source_name"], "transformed_at": result["transformed_at"]}
+    history_item = {
+        "id": run_id,
+        "filename": result["source_name"],
+        "transformed_at": result["transformed_at"],
+        "source_sha256": source_hash.hexdigest(),
+    }
     (OUTPUTS / f"{run_id}.meta.json").write_text(json.dumps(history_item, ensure_ascii=False), encoding="utf-8")
     return result
 

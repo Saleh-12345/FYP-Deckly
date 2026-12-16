@@ -1,12 +1,17 @@
 """Read a .pptx into units with stable IDs like S4.2 (slide 4, unit 2)."""
 import base64
 import re
+import shutil
+import subprocess
+import tempfile
 from functools import lru_cache
+from pathlib import Path
 
 from pptx import Presentation
 from pptx.enum.shapes import MSO_SHAPE_TYPE
 
 MATH = re.compile(r"[=∑∫√≤≥≠±×÷∂∇]")
+SUPPORTED_EXTENSIONS = frozenset({".ppt", ".pptx", ".pdf", ".docx"})
 
 
 def _flatten(shapes):
@@ -27,8 +32,7 @@ def _ocr_engine():
     return RapidOCR()
 
 
-def extract(path, with_visuals=False, slide_range=None):
-    """Extract text and OCR from a deck; optionally return original embedded images."""
+def _extract_pptx(path, with_visuals=False, slide_range=None):
     units, terms, visuals = [], [], []
     ocr = None
     ocr_error = None
@@ -98,6 +102,108 @@ def extract(path, with_visuals=False, slide_range=None):
     if with_visuals:
         return (*result, visuals, ocr_error)
     return result
+
+
+def _extract_pdf(path, with_visuals=False, slide_range=None):
+    from pypdf import PdfReader
+
+    reader = PdfReader(str(path))
+    if reader.is_encrypted:
+        raise ValueError("Encrypted PDFs are not supported.")
+    page_count = len(reader.pages)
+    if not page_count:
+        raise ValueError("The PDF contains no pages.")
+    first, last = slide_range or (1, page_count)
+    if slide_range and not 1 <= first <= last <= page_count:
+        raise ValueError(f"Page range must be within 1–{page_count}.")
+
+    title = str(getattr(reader.metadata, "title", "") or "").strip()
+    units = []
+    empty_pages = []
+    for number in range(first, last + 1):
+        text = (reader.pages[number - 1].extract_text() or "").strip()
+        if not text:
+            empty_pages.append(number)
+            text = f"[No extractable text on PDF page {number}; scanned images are not OCR-processed.]"
+        units.append({"id": f"S{number}.1", "slide": number, "title": title or f"Page {number}", "text": text})
+
+    warning = ("Some PDF pages have no extractable text; scanned images are not OCR-processed."
+               if empty_pages else None)
+    result = (units, [])
+    if with_visuals:
+        return (*result, [], warning)
+    return result
+
+
+def _extract_docx(path, with_visuals=False):
+    from docx import Document
+    from docx.oxml.table import CT_Tbl
+    from docx.oxml.text.paragraph import CT_P
+    from docx.table import Table
+    from docx.text.paragraph import Paragraph
+
+    document = Document(str(path))
+    title = (document.core_properties.title or "").strip() or Path(path).stem
+    units, terms = [], []
+    for block in document.element.body.iterchildren():
+        if isinstance(block, CT_P):
+            paragraph = Paragraph(block, document)
+            text = paragraph.text.strip()
+            if not text:
+                continue
+            units.append({"id": f"S1.{len(units) + 1}", "slide": 1, "title": title, "text": text})
+            for run in paragraph.runs:
+                term = run.text.strip()
+                if run.bold and 2 <= len(term) <= 60 and term != text:
+                    terms.append(term)
+        elif isinstance(block, CT_Tbl):
+            table = Table(block, document)
+            for row in table.rows:
+                cells = [cell.text.strip() for cell in row.cells if cell.text.strip()]
+                if cells:
+                    text = " | ".join(cells)
+                    units.append({"id": f"S1.{len(units) + 1}", "slide": 1, "title": title, "text": text})
+
+    if not units:
+        units.append({"id": "S1.1", "slide": 1, "title": title, "text": "[No readable text in this document.]"})
+    has_images = any("image" in relation.reltype for relation in document.part.rels.values())
+    warning = "Embedded DOCX images are not extracted; only document text and tables are processed." if has_images else None
+    result = (units, list(dict.fromkeys(terms)))
+    if with_visuals:
+        return (*result, [], warning)
+    return result
+
+
+def extract(path, with_visuals=False, slide_range=None):
+    """Extract source units from PPT/PPTX, PDF, or DOCX files."""
+    path = Path(path)
+    extension = path.suffix.casefold()
+    if extension == ".pptx":
+        return _extract_pptx(path, with_visuals, slide_range)
+    if extension == ".pdf":
+        return _extract_pdf(path, with_visuals, slide_range)
+    if extension == ".docx":
+        if slide_range and slide_range != (1, 1):
+            raise ValueError("DOCX files are processed as one document; use the range 1–1.")
+        return _extract_docx(path, with_visuals)
+    if extension == ".ppt":
+        converter = shutil.which("soffice") or shutil.which("libreoffice")
+        if not converter:
+            raise ValueError("Reading legacy .ppt files requires LibreOffice. Install LibreOffice or save the file as .pptx.")
+        with tempfile.TemporaryDirectory(prefix="deckly-ppt-convert-") as temp:
+            output = Path(temp)
+            try:
+                conversion = subprocess.run(
+                    [converter, "--headless", "--convert-to", "pptx", "--outdir", str(output), str(path)],
+                    capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120, check=False,
+                )
+            except subprocess.TimeoutExpired as exc:
+                raise ValueError("Legacy .ppt conversion timed out.") from exc
+            converted = output / f"{path.stem}.pptx"
+            if conversion.returncode or not converted.is_file():
+                raise ValueError("LibreOffice could not convert this legacy .ppt file to .pptx.")
+            return _extract_pptx(converted, with_visuals, slide_range)
+    raise ValueError(f"Supported file types are {', '.join(sorted(SUPPORTED_EXTENSIONS))}.")
 
 
 def formulas(units):

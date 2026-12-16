@@ -1,5 +1,6 @@
 """Run one uploaded deck through extraction, pyramid building, and checks."""
 import time
+from pathlib import Path
 
 from app import llm
 from app.metrics import measure, summarize
@@ -117,7 +118,8 @@ def run_deck(path, approach="single", stats=None, *, planner=None):
         try:
             source = extract(path, with_visuals=True)
         except Exception as exc:
-            raise ValueError(f"Could not read this .pptx file ({type(exc).__name__}).") from exc
+            extension = Path(path).suffix.lower() or "document"
+            raise ValueError(f"Could not read this {extension} file ({type(exc).__name__}): {exc}") from exc
     return run_extracted(source, approach, stats, planner=planner, started=started)
 
 

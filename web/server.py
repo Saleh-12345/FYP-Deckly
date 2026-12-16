@@ -22,6 +22,7 @@ if _env.exists():
             os.environ.setdefault(k.strip(), v.strip().strip('"').strip("'"))
 
 from app import accounts  # noqa: E402
+from app.pipeline.extract import SUPPORTED_EXTENSIONS  # noqa: E402
 from app.pipeline.run_deck import NotBuilt, run_deck  # noqa: E402
 
 accounts.init()
@@ -123,13 +124,14 @@ def health():
 
 @app.post("/api/run")
 def run(file: UploadFile = File(...), approach: str = Form("single"), user=Depends(current_user)):
-    name = file.filename or "deck.pptx"
-    if not name.lower().endswith(".pptx"):
-        raise HTTPException(400, "Upload a .pptx file.")
+    name = file.filename or "deck"
+    extension = Path(name).suffix.casefold()
+    if extension not in SUPPORTED_EXTENSIONS:
+        raise HTTPException(400, "Upload a .ppt, .pptx, .pdf, or .docx file.")
     data = file.file.read()
     if len(data) > MAX_MB * 1024 * 1024:
         raise HTTPException(400, f"This file is over {MAX_MB} MB.")
-    with tempfile.NamedTemporaryFile(suffix=".pptx", delete=False) as tmp:
+    with tempfile.NamedTemporaryFile(suffix=extension, delete=False) as tmp:
         tmp.write(data)
     try:
         result = run_deck(tmp.name, approach)

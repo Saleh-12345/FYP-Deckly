@@ -21,7 +21,7 @@ from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field, ValidationError
 
 from app import llm
-from app.pipeline.extract import extract
+from app.pipeline.extract import SUPPORTED_EXTENSIONS, extract
 from app.pipeline.run_deck import APPROACHES
 from evaluation.run_all import run, utc_now
 
@@ -100,8 +100,8 @@ def batch_path(root, owner, batch_id):
 def batch_summary(path):
     state_file = path / "job.json"
     if state_file.exists():
-        state = read_json(state_file)
         with JOB_LOCK:
+            state = read_json(state_file)
             active = path in ACTIVE
         if state["status"] in {"queued", "running"} and not active:
             state.update(status="interrupted", message="The server stopped before this benchmark finished.")
@@ -116,7 +116,7 @@ def batch_summary(path):
 
 def validate_benchmark(settings):
     if settings.last_slide < settings.first_slide:
-        raise HTTPException(400, "Last slide must be at or after the first slide.")
+        raise HTTPException(400, "Last page/slide must be at or after the first page/slide.")
     if any(method not in APPROACHES for method in settings.methods) or len(set(settings.methods)) != len(settings.methods):
         raise HTTPException(400, "Choose valid methods once each.")
     if settings.methods == ["local"]:
@@ -140,11 +140,13 @@ def execute_job(path, deck, args, state):
     def on_run(row):
         state["completed"] += 1
         state["message"] = f"{row['approach']} · {row['status']}"
-        write_json(path / "job.json", state)
+        with JOB_LOCK:
+            write_json(path / "job.json", state)
 
     try:
         state.update(status="running", message="Reading the selected slides…")
-        write_json(path / "job.json", state)
+        with JOB_LOCK:
+            write_json(path / "job.json", state)
         _, rows = run(args, benchmark_id=state["id"], source_name=state["source_name"],
                       on_source=save_source, on_run=on_run)
         failed = sum(row["status"] not in {"success", "fallback"} for row in rows)
@@ -157,10 +159,12 @@ def execute_job(path, deck, args, state):
     finally:
         try:
             deck.unlink(missing_ok=True)
-            write_json(path / "job.json", state)
         finally:
             with JOB_LOCK:
-                ACTIVE.discard(path)
+                try:
+                    write_json(path / "job.json", state)
+                finally:
+                    ACTIVE.discard(path)
 
 
 def review_db(root):
@@ -329,15 +333,19 @@ def build_router(output_root, current_user):
         validate_benchmark(options)
         if options.sample and not SAMPLE.is_file():
             raise HTTPException(404, "The APSP sample is unavailable. Upload a PowerPoint file.")
-        if not options.sample and (file is None or not (file.filename or "").lower().endswith(".pptx")):
-            raise HTTPException(400, "Choose a PowerPoint (.pptx) file.")
+        extension = Path(file.filename or "").suffix.casefold() if file else ""
+        if not options.sample and (file is None or extension not in SUPPORTED_EXTENSIONS):
+            raise HTTPException(400, "Choose a .ppt, .pptx, .pdf, or .docx file.")
+        if extension == ".docx" and (options.first_slide, options.last_slide) != (1, 1):
+            raise HTTPException(400, "DOCX files are processed as one document; use the range 1–1.")
         payload = SAMPLE.read_bytes() if options.sample else file.file.read(MAX_UPLOAD + 1)
         if not payload or len(payload) > MAX_UPLOAD:
-            raise HTTPException(400, "Choose a PowerPoint file under 30 MB.")
+            raise HTTPException(400, "Choose a supported file under 30 MB.")
         output = private_output(output_root(), user["id"])
         batch_id = secrets.token_hex(6)
         path = output / "benchmarks" / batch_id
-        deck = path / "input.pptx"
+        suffix = ".pptx" if options.sample else extension
+        deck = path / f"input{suffix}"
         state = {"id": batch_id, "status": "queued", "source_name": SAMPLE.name if options.sample else Path(file.filename).name,
                  "created_at": utc_now(), "slides": [options.first_slide, options.last_slide],
                  "methods": options.methods, "model": options.model.strip() if options.methods != ["local"] else "Local-only",
