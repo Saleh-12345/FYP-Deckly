@@ -243,6 +243,8 @@ Every method receives the same extracted slide IDs and uses the local slide-plan
 
 `--planner-ab` also times the local and LLM planners on the same saved question tree. Benchmark results appear in **Engineering** and in `data/outputs/benchmarks/<benchmark-id>/summary.csv`, `results.csv`, and `results.json`. The JSON includes per-attempt provider timing, retry waits, and the slowest stage. The quality scores measure ID coverage, exact source retention, and tree structure. Review the saved plans to assess teaching order and the usefulness of the questions.
 
+The metrics table and benchmark CSV estimate DeepSeek Flash cost in Pakistani rupees (PKR) using the recorded tokens and benchmark timestamp to choose peak or off-peak rates. The conversion uses PKR 275 per USD. Reported cache hits use the discounted rate. When cache data is missing, the estimate prices input at the cache-miss rate. Partial estimates cover only attempts with recorded usage. The original provider cost appears separately. [DeepSeek pricing](https://api-docs.deepseek.com/quick_start/pricing/)
+
 ## Troubleshooting
 
 ### The launcher opens an error or says Python was not found

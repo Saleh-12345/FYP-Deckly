@@ -17,13 +17,14 @@ from types import SimpleNamespace
 from typing import Literal
 
 from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, UploadFile
-from fastapi.responses import FileResponse, Response
+from fastapi.responses import Response
 from pydantic import BaseModel, Field, ValidationError
 
 from app import llm
 from app.pipeline.extract import extract
 from app.pipeline.run_deck import APPROACHES
-from evaluation.run_all import run, utc_now
+from evaluation.pricing import deepseek_flash_estimate
+from evaluation.run_all import run, utc_now, write_results_csv
 
 
 SAMPLE = llm.ROOT / "samples" / "Week_08_Floyd_Warshall_and_Johnson_APSP.pptx"
@@ -363,15 +364,19 @@ def build_router(output_root, current_user):
         path, _ = batch_path(output_root(), user["id"], batch_id)
         state = batch_summary(path)
         report = path / "results.json"
-        return {**state, "rows": read_json(report) if state["status"] == "finished" and report.exists() else []}
+        rows = read_json(report) if state["status"] == "finished" and report.exists() else []
+        return {**state, "rows": [{**row, **deepseek_flash_estimate(row)} for row in rows]}
 
     @router.get("/benchmarks/{batch_id}/results.csv")
     def benchmark_csv(batch_id: str, user=Depends(current_user)):
         path, _ = batch_path(output_root(), user["id"], batch_id)
-        report = path / "results.csv"
+        report = path / "results.json"
         if not report.exists() or batch_summary(path)["status"] != "finished":
             raise HTTPException(404, "Benchmark report not found.")
-        return FileResponse(report, media_type="text/csv", filename=f"deckly-benchmark-{batch_id}.csv")
+        stream = io.StringIO()
+        write_results_csv(stream, read_json(report))
+        return Response(stream.getvalue(), media_type="text/csv",
+                        headers={"Content-Disposition": f'attachment; filename="deckly-benchmark-{batch_id}.csv"'})
 
     @router.get("/benchmarks/{batch_id}/plan/{run_id}")
     def benchmark_plan(batch_id: str, run_id: str, user=Depends(current_user)):

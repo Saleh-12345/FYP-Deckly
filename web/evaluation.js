@@ -204,14 +204,19 @@ function renderMetrics(batch, methods, compare) {
     if (reports.length) {
       const download = node("a", "Download benchmark CSV");
       download.href = `${apiRoot}/benchmarks/${batch.id}/results.csv`;
-      body.append(download);
+      const pricing = node("p", "Expected PKR uses the benchmark timestamp to select DeepSeek Flash peak or off-peak pricing. " +
+        "Input without cache counts uses the cache-miss rate. ", "muted");
+      const source = node("a", "Official DeepSeek pricing");
+      source.href = "https://api-docs.deepseek.com/quick_start/pricing/";
+      pricing.append(source);
+      body.append(download, pricing);
     }
     for (const [phase, heading] of [["methods", "Method runs"], ["planner_ab", "Slide-plan comparison"]]) {
       const runs = reports.filter(row => row.phase === phase);
       if (!runs.length) continue;
       body.append(node("h3", heading));
       body.append(table(["Run", "Status", "Time", "Attempts", "Input tokens", "Output tokens",
-        "Prompt bytes", "Cost", "Source IDs", "Formulas", "Defined terms", "Slowest stage", "Plan"], runs.map(row => {
+        "Prompt bytes", "Cost", "Expected DeepSeek cost (PKR)", "Source IDs", "Formulas", "Defined terms", "Slowest stage", "Plan"], runs.map(row => {
         const open = row.status !== "failed" ? button("Compare", () => compare(row.run_id)) : "—";
         const quality = row.quality;
         const label = runLabel(methods, row);
@@ -230,9 +235,12 @@ function renderMetrics(batch, methods, compare) {
         const failed = row.error || row.planner_fallback;
         const statusCell = failed ? node("details") : outcome;
         if (failed) statusCell.append(node("summary", outcome), node("p", failed));
+        const estimate = row.deepseek_flash_expected_pkr == null ? "Unknown"
+          : `PKR ${row.deepseek_flash_expected_pkr.toFixed(6)} · ${row.deepseek_flash_pricing_period}` +
+            (row.deepseek_flash_attempts_without_usage ? " (partial)" : "");
         return [label, statusCell, seconds(row.total_seconds), row.request_count,
           tokens(row.input_tokens), tokens(row.output_tokens), row.prompt_bytes,
-          row.cost_usd == null ? "Unknown" : `$${row.cost_usd}`,
+          row.cost_usd == null ? "Unknown" : `$${row.cost_usd}`, estimate,
           quality ? `${quality.placed_units}/${quality.source_units}` : "—",
           quality ? `${quality.formulas_preserved}/${quality.formulas_total}` : "—",
           quality ? `${quality.defined_terms_preserved}/${quality.defined_terms_total}` : "—",

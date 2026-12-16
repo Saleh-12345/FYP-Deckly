@@ -156,6 +156,11 @@ function initHome() {
   const form = $("form"), fileInput = $("file"), drop = $("drop"), runBtn = $("run"), statusEl = $("status");
   let timer = null;
   initHistoryPicker();
+  const method = getMethod();
+  document.querySelectorAll('#home-methods input[name="approach"]').forEach((radio) => {
+    radio.checked = radio.value === method;
+    radio.addEventListener("change", () => store("cne:method", radio.value));
+  });
 
   const setStatus = (text, isError = false) => {
     statusEl.textContent = text;

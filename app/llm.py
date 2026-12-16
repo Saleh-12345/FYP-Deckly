@@ -151,6 +151,7 @@ def _send(name, text, as_json, record):
             raise ValueError("Provider response was not a JSON object.")
         usage = data.get("usageMetadata", {})
         record.update(input_tokens=usage.get("promptTokenCount"),
+                      cached_input_tokens=usage.get("cachedContentTokenCount"),
                       output_tokens=usage.get("candidatesTokenCount"),
                       reasoning_tokens=usage.get("thoughtsTokenCount"),
                       total_tokens=usage.get("totalTokenCount"))
@@ -180,6 +181,8 @@ def _send(name, text, as_json, record):
     usage = data.get("usage", {})
     record.update(model=data.get("model", model),
                   input_tokens=usage.get("prompt_tokens"),
+                  cached_input_tokens=usage.get("prompt_cache_hit_tokens",
+                                                (usage.get("prompt_tokens_details") or {}).get("cached_tokens")),
                   output_tokens=usage.get("completion_tokens"),
                   total_tokens=usage.get("total_tokens"),
                   reasoning_tokens=(usage.get("completion_tokens_details") or {}).get("reasoning_tokens"),

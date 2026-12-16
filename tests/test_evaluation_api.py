@@ -1,4 +1,6 @@
+import csv
 import io
+import json
 import time
 import unittest
 from pathlib import Path
@@ -93,3 +95,27 @@ class EvaluationWorkflowTests(unittest.TestCase):
             })
         self.assertEqual(response.status_code, 400)
         self.assertIn("explicit model", response.json()["detail"])
+
+    def test_deepseek_estimates_for_saved_benchmarks_match_csv(self):
+        batch_id = "a123456789ab"
+        folder = Path(self.directory.name) / "benchmarks" / batch_id
+        folder.mkdir(parents=True)
+        row = {"phase": "methods", "approach": "hybrid", "source_name": "topic.pptx", "slides": [1, 1],
+               "benchmark_model": "gemini-example", "benchmark_provider": "gemini", "started_at": "2026-12-16",
+               "stages": {}, "bottleneck": None}
+        cached = {"provider": "gemini", "input_tokens": 1000, "cached_input_tokens": 400,
+                  "output_tokens": 400, "reasoning_tokens": 100}
+        historical = {"provider": "groq", "input_tokens": 1000, "output_tokens": 500, "reasoning_tokens": 100}
+        unknown = {"provider": "gemini", "http_status": 503}
+        attempts = [[cached], [historical], [cached, unknown], [unknown], []]
+        rows = [{**row, "requests": requests, "request_count": len(requests)} for requests in attempts]
+        (folder / "results.json").write_text(json.dumps(rows), encoding="utf-8")
+
+        url = f"/api/evaluation/benchmarks/{batch_id}"
+        saved = self.client.get(url).json()["rows"]
+        exported = list(csv.DictReader(io.StringIO(self.client.get(url + "/results.csv").text)))
+        off_peak = "deepseek_flash_expected_pkr"
+        self.assertEqual([item[off_peak] for item in saved], [0.10758, 0.12375, 0.10758, None, 0])
+        self.assertEqual([item["deepseek_flash_attempts_without_usage"] for item in saved], [0, 0, 1, 1, 0])
+        self.assertEqual([float(item[off_peak]) if item[off_peak] else None for item in exported],
+                         [item[off_peak] for item in saved])

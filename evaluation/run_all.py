@@ -15,6 +15,7 @@ from app.pipeline.check_details import find_missed
 from app.pipeline.extract import extract
 from app.pipeline.run_deck import APPROACHES, run_extracted
 from app.pipeline.slide_plan import write_plan
+from evaluation.pricing import deepseek_flash_estimate
 from evaluation.score_structure import score
 
 
@@ -72,23 +73,28 @@ def compare_planner(args, source, result, tree_run, planner, metadata):
     return row
 
 
-def export(output, benchmark_id, rows):
-    target = output / "benchmarks" / benchmark_id
-    target.mkdir(parents=True, exist_ok=True)
-    (target / "results.json").write_text(json.dumps(rows, ensure_ascii=False, indent=2), encoding="utf-8")
+def write_results_csv(stream, rows):
     csv_rows = []
     for row in rows:
         flat = {key: value for key, value in row.items() if not isinstance(value, (dict, list))}
+        flat.update(deepseek_flash_estimate(row))
         flat.update(row.get("quality", {}))
         flat.update({f"{stage}_seconds": info["seconds"] for stage, info in row["stages"].items()})
         flat["bottleneck"] = (row["bottleneck"] or {}).get("stage")
         flat["bottleneck_component"] = (row["bottleneck"] or {}).get("component")
         flat["actual_models"] = ", ".join(sorted({r["served_model"] for r in row["requests"] if r.get("served_model")}))
         csv_rows.append(flat)
+    writer = csv.DictWriter(stream, fieldnames=list(dict.fromkeys(key for row in csv_rows for key in row)))
+    writer.writeheader()
+    writer.writerows(csv_rows)
+
+
+def export(output, benchmark_id, rows):
+    target = output / "benchmarks" / benchmark_id
+    target.mkdir(parents=True, exist_ok=True)
+    (target / "results.json").write_text(json.dumps(rows, ensure_ascii=False, indent=2), encoding="utf-8")
     with (target / "results.csv").open("w", newline="", encoding="utf-8") as stream:
-        writer = csv.DictWriter(stream, fieldnames=list(dict.fromkeys(key for row in csv_rows for key in row)))
-        writer.writeheader()
-        writer.writerows(csv_rows)
+        write_results_csv(stream, rows)
     summary = []
     for method in dict.fromkeys(row["approach"] for row in rows if row["phase"] == "methods"):
         attempts = [row for row in rows if row["phase"] == "methods" and row["approach"] == method]

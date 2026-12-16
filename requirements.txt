@@ -4,6 +4,7 @@ fastembed
 python-pptx
 httpx
 python-multipart
+playwright
 fastapi
 uvicorn
 python-pptx
