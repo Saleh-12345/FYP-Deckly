@@ -108,7 +108,7 @@ The baseline before tuning is **Single prompt**. The remaining approaches are co
 - Python 3.10+; FastAPI and uvicorn.
 - Static browser UI.
 - `python-pptx` for PowerPoint extraction; `pypdf` for PDF; `python-docx` for DOCX; RapidOCR/ONNX Runtime for optional local OCR.
-- LibreOffice (`soffice` or `libreoffice` on `PATH`) is required to convert legacy `.ppt` files to `.pptx`.
+- Legacy `.ppt` conversion uses LibreOffice (`soffice` or `libreoffice` on `PATH`) or Microsoft PowerPoint automation on Windows.
 - FastEmbed for MiniLM embedding methods.
 - Optional providers: OpenRouter, Gemini, Groq, Mistral, and OpenCode.
 - `.env` for provider keys and model overrides.
@@ -213,7 +213,7 @@ Priorities: **Must-Have** is required for the Mid Defense MVS; **Should-Have** i
 
 | ID | Actor | Flow | Exceptions | Requirements |
 |---|---|---|---|---|
-| UC-1 | Student | Upload `.ppt`, `.pptx`, `.pdf`, or `.docx`, choose method, transform, open result. | Unsupported file 400; `.ppt` without LibreOffice reports its requirement; provider failure 502; no units 400. | FR-1–FR-15 |
+| UC-1 | Student | Upload `.ppt`, `.pptx`, `.pdf`, or `.docx`, choose method, transform, open result. | Unsupported file 400; `.ppt` without LibreOffice or Windows PowerPoint reports its requirement; provider failure 502; no units 400. | FR-1–FR-15 |
 | UC-2 | Researcher | Start benchmark, select repeats/model/method, inspect CSV/JSON. | Missing key, unpinned model, duplicate method, or active job rejection. | FR-22–FR-24 |
 | UC-3 | Review owner | Create blind review from successful benchmark plans. | Incomplete benchmark or mismatched settings 400. | FR-25 |
 | UC-4 | Reviewer | Open bearer-link task, rate plans and submit. | Results remain locked until every invite submits. | FR-25 |

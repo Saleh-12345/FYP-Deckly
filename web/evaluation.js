@@ -91,7 +91,8 @@ async function request(path, {token, body, method = "GET"} = {}) {
   return data;
 }
 
-const seconds = value => value == null ? "—" : `${value.toFixed(3)} s`;
+const seconds = value => value == null || !Number.isFinite(Number(value)) ? "—" : `${Number(value).toFixed(1)} s`;
+const hasVisibleTime = value => typeof value === "number" && Number(value.toFixed(1)) > 0;
 const names = (methods, id) => methods[id] || id;
 const toLines = value => value.split("\n").map(line => line.trim()).filter(Boolean);
 const ratio = (counts, key) => {
@@ -111,12 +112,13 @@ function initializeBenchmarkForm(state, methods, config) {
     options(fields.provider, [], "No provider keys available");
     help.textContent = "No provider API keys are configured. Local-only can run without a key; Single prompt, Stepwise, and Hybrid methods need a provider key. Add one to .env and restart the app to enable them.";
   } else {
-    help.textContent = "Choose a PowerPoint, slide range, and one or more methods. Model-based methods use the selected provider and pinned model; Local-only makes no model calls.";
+    help.textContent = "Upload a file, choose a page/slide range, and select methods. Model-based methods use the pinned provider and model; Local-only makes no model calls.";
   }
+  fields.source.closest("label").hidden = !config.sample;
   if (supported.has("gemini")) fields.provider.value = "gemini";
   if (config.sample) {
     fields.source.append(new Option("APSP sample deck", "sample"));
-    fields.source.value = "sample";
+    fields.source.value = "upload";
   }
   for (const id of config.methods) {
     const input = node("input");
@@ -171,7 +173,10 @@ function initializeBenchmarkForm(state, methods, config) {
   };
   fields.provider.addEventListener("change", setModel);
   fields.source.addEventListener("change", syncSource);
-  fields.file.addEventListener("change", syncSource);
+  fields.file.addEventListener("change", () => {
+    $("evaluation-file-name").textContent = fields.file.files[0]?.name || "No file selected";
+    syncSource();
+  });
   fields.section.addEventListener("change", applySection);
   for (const range of [fields.first_slide, fields.last_slide]) {
     range.addEventListener("input", () => { fields.section.value = ""; });
@@ -207,64 +212,253 @@ function initializeBenchmarkForm(state, methods, config) {
 }
 
 function runLabel(methods, row) {
-  return row.phase === "methods" ? `${names(methods, row.approach)} · #${row.repeat}`
+  return row.phase === "methods" ? names(methods, row.approach)
     : `${row.requested_planner === "llm" ? "Model" : "Local"} planner`;
+}
+
+function metricRatio(value, total) {
+  return typeof value === "number" && typeof total === "number" && total > 0 ? value / total : null;
+}
+
+function metricValue(value, total) {
+  const ratio = metricRatio(value, total);
+  if (ratio == null) return {text: "N/A", tone: "neutral"};
+  return {
+    text: `${value} / ${total}`,
+    tone: ratio >= 1 ? "good" : ratio > 0 ? "partial" : "bad",
+  };
 }
 
 function renderMetrics(batch, methods, compare) {
   const body = $("evaluation-report-body");
   body.replaceChildren();
-    const reports = batch.rows || [];
-    if (reports.length) {
-      const download = node("a", "Download benchmark CSV");
-      download.href = `${apiRoot}/benchmarks/${batch.id}/results.csv`;
-      const pricing = node("p", "Expected PKR uses the benchmark timestamp to select DeepSeek Flash peak or off-peak pricing. " +
-        "Input without cache counts uses the cache-miss rate. ", "muted");
-      const source = node("a", "Official DeepSeek pricing");
-      source.href = "https://api-docs.deepseek.com/quick_start/pricing/";
-      pricing.append(source);
-      const timing = node("p", "Elapsed time includes all attempts and waits. Latency shows completed work, excluding failed attempts and retry waits.", "muted");
-      body.append(download, pricing, timing);
-    }
-    for (const [phase, heading] of [["methods", "Method runs"], ["planner_ab", "Slide-plan comparison"]]) {
-      const runs = reports.filter(row => row.phase === phase);
-      if (!runs.length) continue;
-      body.append(node("h3", heading));
-      body.append(table(["Run", "Status", "Latency", "Elapsed", "Rate-limit wait", "Failed attempt time",
-        "Attempts", "Input tokens", "Output tokens",
-        "Prompt bytes", "Cost", "Expected DeepSeek cost (PKR)", "Source IDs", "Formulas", "Defined terms", "Slowest stage", "Plan"], runs.map(row => {
-        const open = row.status !== "failed" ? button("Compare", () => compare(row.run_id)) : "—";
-        const quality = row.quality;
-        const label = runLabel(methods, row);
-        const bottleneck = row.bottleneck ? node("details") : "—";
-        if (row.bottleneck) {
-          bottleneck.append(node("summary", `${row.bottleneck.stage.replaceAll("_", " ")} · ${seconds(row.bottleneck.seconds)}`));
-          const stages = node("ul");
-          for (const [stage, detail] of Object.entries(row.stages)) {
-            stages.append(node("li", `${stage.replaceAll("_", " ")} · ${seconds(detail.seconds)}. ` +
-              `Successful model calls ${seconds(detail.successful_request_seconds)}, failed attempts ${seconds(detail.failed_request_seconds)}, ` +
-              `retry wait ${seconds(detail.retry_wait_seconds)}, local ${seconds(detail.local_seconds)}.`));
-          }
-          bottleneck.append(stages);
+  const reports = batch.rows || [];
+  if (reports.length) {
+    const download = node("a", "Download benchmark CSV");
+    download.href = `${apiRoot}/benchmarks/${batch.id}/results.csv`;
+    const pricing = node("p", "Expected PKR uses the benchmark timestamp to select DeepSeek Flash peak or off-peak pricing. " +
+      "Input without cache counts uses the cache-miss rate. ", "muted");
+    const source = node("a", "Official DeepSeek pricing");
+    source.href = "https://api-docs.deepseek.com/quick_start/pricing/";
+    pricing.append(source);
+    const timing = node("p", "Elapsed time includes all attempts and waits. Latency counts completed work and excludes failed attempts and retry waits.", "muted");
+    body.append(download, pricing, timing);
+  }
+
+  for (const [phase, heading] of [["methods", "Method runs"], ["planner_ab", "Slide-plan comparison"]]) {
+    const runs = reports.filter(row => row.phase === phase);
+    if (!runs.length) continue;
+    body.append(node("h3", heading));
+    let order = {key: "original", direction: 1};
+    const indexedRuns = runs.map((row, index) => ({row, index}));
+    const columns = [
+      {key: "status", label: "Status", value: row => ({success: 0, fallback: 1, failed: 2}[row.status] ?? 3)},
+      {key: "latency", label: "Latency", value: row => row.latency_seconds},
+      {key: "time", label: "Elapsed", title: "Total elapsed time", value: row => row.total_seconds},
+      {key: "rate_limit_wait", label: "Rate-limit wait", value: row => row.rate_limit_wait_seconds},
+      {key: "failed_time", label: "Failed attempt time", value: row => row.failed_request_seconds},
+      {key: "calls", label: "Attempts", title: "Model requests", value: row => row.request_count},
+      {key: "question_count", label: "Questions", title: "Generated question count, including the main question", value: row => row.question_count},
+      {key: "input_tokens", label: "Input tokens", title: "Input token count; marked partial when usage data is incomplete", value: row => row.input_tokens},
+      {key: "output_tokens", label: "Output tokens", title: "Output token count; marked partial when usage data is incomplete", value: row => row.output_tokens},
+      {key: "prompt_bytes", label: "Prompt bytes", value: row => row.prompt_bytes},
+      {key: "cost", label: "Cost", title: "Estimated cost in USD", value: row => row.cost_usd},
+      {key: "expected_cost", label: "Expected DeepSeek cost (PKR)", value: row => row.deepseek_flash_expected_pkr},
+      {key: "source_ids", label: "Source IDs", value: row => metricRatio(row.quality?.placed_units, row.quality?.source_units)},
+      {key: "formulas", label: "Formulas", title: "Formulas preserved / detected", value: row => metricRatio(row.quality?.formulas_preserved, row.quality?.formulas_total)},
+      {key: "terms", label: "Defined terms", value: row => metricRatio(row.quality?.defined_terms_preserved, row.quality?.defined_terms_total)},
+      {key: "slowest_stage", label: "Slowest stage", title: "Slowest processing stage and elapsed time", value: row => row.bottleneck?.seconds},
+    ];
+    const frame = node("div", undefined, "benchmark-table benchmark-metrics-table");
+    frame.tabIndex = 0;
+    frame.setAttribute("role", "region");
+    frame.setAttribute("aria-label", `${heading} metrics table`);
+    const result = node("table");
+    const header = result.createTHead().insertRow();
+    const sortHeaders = new Map();
+    const sortArrows = new Map();
+    const methodHeader = node("th", "Run");
+    methodHeader.scope = "col";
+    header.append(methodHeader);
+    for (const column of columns) {
+      const cell = node("th");
+      cell.scope = "col";
+      if (column.title) cell.title = column.title;
+      cell.tabIndex = 0;
+      cell.className = "benchmark-sortable";
+      const label = node("span", column.label);
+      const arrow = node("span", "↕", "benchmark-sort-arrow");
+      cell.append(label, arrow);
+      const sort = () => {
+        order = order.key === column.key
+          ? {key: column.key, direction: -order.direction}
+          : {key: column.key, direction: 1};
+        renderHeaders();
+        renderRows();
+      };
+      cell.addEventListener("click", sort);
+      cell.addEventListener("keydown", event => {
+        if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          sort();
         }
-        const tokens = value => row.usage_unknown_requests ? (value ? `${value} (partial)` : "Unknown") : value;
-        const outcome = row.status === "failed" && row.requests?.at(-1)?.http_status === 429 ? "Rate limited" : row.status;
-        const failed = row.error || row.planner_fallback;
-        const statusCell = failed ? node("details") : outcome;
-        if (failed) statusCell.append(node("summary", outcome), node("p", failed));
-        const estimate = row.deepseek_flash_expected_pkr == null ? "Unknown"
-          : `PKR ${row.deepseek_flash_expected_pkr.toFixed(6)} · ${row.deepseek_flash_pricing_period}` +
-            (row.deepseek_flash_attempts_without_usage ? " (partial)" : "");
-        return [label, statusCell, seconds(row.latency_seconds), seconds(row.total_seconds),
-          seconds(row.rate_limit_wait_seconds), seconds(row.failed_request_seconds), row.request_count,
-          tokens(row.input_tokens), tokens(row.output_tokens), row.prompt_bytes,
-          row.cost_usd == null ? "Unknown" : `$${row.cost_usd}`, estimate,
-          quality ? `${quality.placed_units}/${quality.source_units}` : "—",
-          quality ? `${quality.formulas_preserved}/${quality.formulas_total}` : "—",
-          quality ? `${quality.defined_terms_preserved}/${quality.defined_terms_total}` : "—",
-          bottleneck, open];
-      })));
+      });
+      sortHeaders.set(column.key, cell);
+      sortArrows.set(column.key, arrow);
+      header.append(cell);
     }
+    const planHeader = node("th", "Plan");
+    planHeader.scope = "col";
+    header.append(planHeader);
+    const tableBody = result.createTBody();
+    frame.append(result);
+
+    function renderCells(row) {
+      const quality = row.quality || {};
+      const tableRow = tableBody.insertRow();
+      const method = node("th", runLabel(methods, row));
+      method.scope = "row";
+      tableRow.append(method);
+
+      const outcome = row.status === "failed" && row.rate_limited_requests ? "Rate limited" : row.status;
+      const statusTone = row.status === "success" ? "good" : row.status === "failed" ? "bad" : "partial";
+      const statusCell = tableRow.insertCell();
+      statusCell.append(node("span", outcome, `benchmark-metric-tag metric-${statusTone}`));
+      const failure = row.error || row.planner_fallback;
+      if (failure) {
+        const details = node("details");
+        details.append(node("summary", "Details"), node("p", failure));
+        statusCell.append(details);
+      }
+
+      const estimate = row.deepseek_flash_expected_pkr == null ? "Unknown"
+        : `PKR ${row.deepseek_flash_expected_pkr.toFixed(6)} · ${row.deepseek_flash_pricing_period}` +
+          (row.deepseek_flash_attempts_without_usage ? " (partial)" : "");
+      const tokenMetric = value => ({
+        text: value == null || (row.usage_unknown_requests && !value)
+          ? "Unknown"
+          : `${value}${row.usage_unknown_requests ? " (partial)" : ""}`,
+        tone: value == null || (row.usage_unknown_requests && !value)
+          ? "neutral"
+          : row.usage_unknown_requests ? "partial" : "neutral",
+      });
+      const values = [
+        {text: seconds(row.latency_seconds), tone: "neutral"},
+        {text: seconds(row.total_seconds), tone: "neutral"},
+        {text: seconds(row.rate_limit_wait_seconds), tone: "neutral"},
+        {text: seconds(row.failed_request_seconds), tone: "neutral"},
+        {text: row.request_count ?? "—", tone: "neutral"},
+        {text: row.question_count_unavailable ? "Unavailable" : row.question_count ?? "—", tone: "neutral"},
+        tokenMetric(row.input_tokens),
+        tokenMetric(row.output_tokens),
+        {text: row.prompt_bytes ?? "—", tone: "neutral"},
+        {text: row.cost_usd == null ? "Unknown" : `$${row.cost_usd}`, tone: row.cost_usd == null ? "neutral" : "good"},
+        {text: estimate, tone: row.deepseek_flash_attempts_without_usage ? "partial" : "neutral"},
+        metricValue(quality.placed_units, quality.source_units),
+        metricValue(quality.formulas_preserved, quality.formulas_total),
+        metricValue(quality.defined_terms_preserved, quality.defined_terms_total),
+      ];
+      for (const item of values) {
+        const cell = tableRow.insertCell();
+        cell.append(node("span", String(item.text), `benchmark-metric-tag metric-${item.tone}`));
+      }
+      const stageCell = tableRow.insertCell();
+      if (row.bottleneck) {
+        const bottleneck = node("details", undefined, "benchmark-stage-breakdown");
+        bottleneck.append(node("summary", `${row.bottleneck.stage.replaceAll("_", " ")} · ${seconds(row.bottleneck.seconds)}`));
+        const stages = node("ul", undefined, "benchmark-stage-list");
+        const entries = Object.entries(row.stages || {}).filter(([stage, detail]) =>
+          stage === row.bottleneck.stage || hasVisibleTime(detail.seconds));
+        for (const [stage, detail] of entries) {
+          const parts = [
+            ["Completed model calls", detail.successful_request_seconds],
+            ["Failed attempts", detail.failed_request_seconds],
+            ["Retry wait", detail.retry_wait_seconds],
+            ["Local", detail.local_seconds],
+          ].filter(([, value]) => hasVisibleTime(value));
+          if (stage === row.bottleneck.stage) {
+            for (const [label, value] of parts) stages.append(node("li", `${label} · ${seconds(value)}`));
+            continue;
+          }
+          const item = node("li");
+          const stageDetails = node("details");
+          stageDetails.append(node("summary", `${stage.replaceAll("_", " ")} · ${seconds(detail.seconds)}`));
+          if (parts.length) {
+            const breakdown = node("ul", undefined, "benchmark-stage-parts");
+            for (const [label, value] of parts) breakdown.append(node("li", `${label} · ${seconds(value)}`));
+            stageDetails.append(breakdown);
+          }
+          item.append(stageDetails);
+          stages.append(item);
+        }
+        if (stages.childElementCount) {
+          bottleneck.append(stages);
+          stageCell.append(bottleneck);
+        } else {
+          stageCell.textContent = `${row.bottleneck.stage.replaceAll("_", " ")} · ${seconds(row.bottleneck.seconds)}`;
+        }
+      } else {
+        stageCell.textContent = "—";
+      }
+      const planCell = tableRow.insertCell();
+      if (["success", "fallback"].includes(row.status)) {
+        planCell.append(button("Compare", () => compare(row.run_id)));
+      } else {
+        planCell.textContent = "—";
+      }
+    }
+
+    function renderRows() {
+      let sorted = indexedRuns.slice();
+      const column = columns.find(item => item.key === order.key);
+      if (column) {
+        sorted.sort((a, b) => {
+          const first = column.value(a.row);
+          const second = column.value(b.row);
+          if (first == null || Number.isNaN(first)) return second == null || Number.isNaN(second) ? a.index - b.index : 1;
+          if (second == null || Number.isNaN(second)) return -1;
+          const comparison = typeof first === "string" ? first.localeCompare(second) : first - second;
+          return comparison * order.direction || a.index - b.index;
+        });
+      }
+      tableBody.replaceChildren();
+      for (const {row} of sorted) renderCells(row);
+    }
+
+    function renderHeaders() {
+      for (const column of columns) {
+        const active = order.key === column.key;
+        const arrow = active ? (order.direction === 1 ? "↑" : "↓") : "↕";
+        sortArrows.get(column.key).textContent = arrow;
+        sortHeaders.get(column.key).setAttribute("aria-sort", active ? (order.direction === 1 ? "ascending" : "descending") : "none");
+        sortHeaders.get(column.key).setAttribute("aria-label", `${column.label}, sort ${active ? (order.direction === 1 ? "ascending" : "descending") : "ascending"}`);
+      }
+    }
+
+    renderHeaders();
+    renderRows();
+    body.append(frame);
+
+    const missingCounts = runs.filter(row =>
+      row.question_count == null && !row.question_count_pending && !row.question_count_unavailable &&
+      ["success", "fallback"].includes(row.status) && row.run_id);
+    if (missingCounts.length) {
+      for (const row of missingCounts) row.question_count_pending = true;
+      Promise.all(missingCounts.map(async row => {
+        try {
+          const plan = await request(`/benchmarks/${batch.id}/plan/${row.run_id}`);
+          row.question_count = countPyramidQuestions(plan.pyramid);
+        } catch (error) {
+          row.question_count_unavailable = true;
+          console.error(`Could not load question count for ${row.run_id}.`, error);
+        } finally {
+          row.question_count_pending = false;
+        }
+      })).then(() => {
+        if (body.contains(frame)) renderRows();
+      });
+    }
+  }
 }
 
 function pressOnly(group, attribute, selected) {
@@ -273,13 +467,34 @@ function pressOnly(group, attribute, selected) {
   }
 }
 
+function countPyramidQuestions(tree) {
+  if (!tree) return 0;
+  return 1 + (tree.children || []).reduce((total, child) => total + countPyramidQuestions(child), 0);
+}
+
+function comparisonTreeMarkup(tree, level = 2) {
+  const item = node("li");
+  const headingLevel = Math.min(level + 2, 6);
+  item.append(node(`h${headingLevel}`, tree.question, `comparison-question comparison-question-level-${Math.min(level, 5)}`));
+  if (tree.ids?.length) item.append(sourceReferences(tree.ids));
+  const children = tree.children || [];
+  if (children.length) {
+    const list = node("ul");
+    for (const child of children) list.append(comparisonTreeMarkup(child, level + 1));
+    item.append(list);
+  }
+  return item;
+}
+
 function pyramidMarkup(tree) {
   if (!tree) return node("p", "This saved plan has no question pyramid.", "muted");
   const content = node("div", undefined, "comparison-pyramid");
-  content.append(node("p", tree.question, "comparison-root"));
+  const questionCount = countPyramidQuestions(tree);
+  content.append(node("p", `${questionCount} ${questionCount === 1 ? "question" : "questions"}`, "comparison-question-count"));
+  content.append(node("h3", tree.question, "comparison-root"));
   if (tree.setup) content.append(node("p", tree.setup, "question-setup"));
   const list = node("ul", undefined, "evaluation-tree");
-  for (const child of tree.children || []) list.append(treeMarkup(child));
+  for (const child of tree.children || []) list.append(comparisonTreeMarkup(child));
   if (list.childElementCount) content.append(list);
   if (tree.ids?.length) content.append(sourceReferences(tree.ids));
   return content;
@@ -313,6 +528,99 @@ function compositionMarkup(report, url) {
   });
   return [link, table(["Method", "Slides file", "Slides", "Latency", "Tokens", "Source in slides or notes",
     "Source visible", "Images embedded", "Images with same-page text", "Image region violations", "Rule repairs"], rows)];
+}
+
+function comparisonPlanMarkup(plan) {
+  const content = node("div");
+  if (plan.lesson_slides?.length) {
+    content.append(comparisonSlidesMarkup(plan.lesson_slides, plan.visuals || []));
+    const sourcePlan = node("details", undefined, "comparison-slide-details");
+    sourcePlan.append(node("summary", "Full slide plan"), node("pre", plan.plan_text));
+    content.append(sourcePlan);
+  } else {
+    content.append(node("pre", plan.plan_text));
+  }
+  return content;
+}
+
+function comparisonSlidesMarkup(slides, visuals) {
+  if (!Array.isArray(slides) || !slides.length) {
+    return node("p", "No slide content is available for this saved plan.", "muted");
+  }
+  const viewer = node("div", undefined, "slide-viewer comparison-slide-viewer");
+  const previous = node("button", "Previous slide", "slide-nav-arrow previous");
+  previous.type = "button";
+  previous.setAttribute("aria-label", "Previous slide");
+  const card = node("article", undefined, "slide-card comparison-slide-card");
+  const next = node("button", "Next slide", "slide-nav-arrow next");
+  next.type = "button";
+  next.setAttribute("aria-label", "Next slide");
+  const frame = node("div", undefined, "comparison-slide-frame");
+  const position = node("p", undefined, "comparison-slide-count");
+  const sourceDetails = node("details", undefined, "comparison-slide-details");
+  const visualsById = new Map(visuals.map(visual => [visual.id, visual]));
+  let current = 0;
+
+  function renderSlide() {
+    const slide = slides[current];
+    card.replaceChildren();
+    const title = slide.title || `Slide ${current + 1}`;
+    if (slide.topic) card.append(node("p", slide.topic, "slide-topic"));
+    card.append(node("h3", title, "comparison-slide-title"));
+    if (slide.setup || slide.question) card.append(node("p", slide.setup || slide.question, "slide-setup"));
+    const content = node("ul", undefined, "comparison-slide-points");
+    for (const item of slide.content || []) {
+      const point = node("li");
+      if (item.label) point.append(node("strong", item.label), document.createElement("br"));
+      if (item.format === "code") {
+        const code = node("pre");
+        code.style.overflowX = "auto";
+        code.append(node("code", item.text));
+        point.append(code);
+      } else if (item.text) {
+        point.append(document.createTextNode(item.text));
+      }
+      for (const id of item.visual_ids || []) {
+        const visual = visualsById.get(id);
+        if (!visual) continue;
+        const image = node("img", undefined, "slide-visual");
+        image.src = visual.data_url;
+        image.alt = "Lecture diagram or image";
+        point.append(image);
+      }
+      if (point.hasChildNodes()) content.append(point);
+    }
+    if (content.childElementCount) card.append(content);
+    sourceDetails.hidden = !slide.notes?.length;
+    sourceDetails.open = false;
+    sourceDetails.replaceChildren();
+    if (!sourceDetails.hidden) {
+      sourceDetails.append(node("summary", "Speaker notes"));
+      const fullText = node("ul");
+      for (const note of slide.notes) fullText.append(node("li", note.text, "slide-content-block"));
+      sourceDetails.append(fullText);
+    }
+    position.textContent = `Slide ${current + 1} of ${slides.length}`;
+    previous.disabled = current === 0;
+    next.disabled = current === slides.length - 1;
+  }
+
+  previous.addEventListener("click", () => {
+    if (current > 0) {
+      current -= 1;
+      renderSlide();
+    }
+  });
+  next.addEventListener("click", () => {
+    if (current < slides.length - 1) {
+      current += 1;
+      renderSlide();
+    }
+  });
+  viewer.append(previous, card, next);
+  frame.append(viewer, position, sourceDetails);
+  renderSlide();
+  return frame;
 }
 
 function initializeComparison(methods) {
@@ -402,6 +710,7 @@ function initializeComparison(methods) {
       const title = $("comparison-name-" + side);
       const article = $("comparison-content-" + side);
       const download = $("comparison-download-" + side);
+      article.classList.toggle("comparison-scroll-slides", mode === "plan");
       const run = available.find(row => row.run_id === select.value);
       $("comparison-pane-" + side).hidden = !run;
       download.hidden = true;
@@ -420,7 +729,7 @@ function initializeComparison(methods) {
           await renderComposition(run, article, current);
           return;
         }
-        article.replaceChildren(mode === "plan" ? node("pre", plan.plan_text) : pyramidMarkup(plan.pyramid));
+        article.replaceChildren(mode === "plan" ? comparisonPlanMarkup(plan) : pyramidMarkup(plan.pyramid));
         article.scrollTop = 0;
       } catch (error) {
         if (current === revision) article.replaceChildren(node("p", error.message));

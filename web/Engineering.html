@@ -127,8 +127,10 @@
                 <option value="upload">Upload a file</option>
               </select>
             </label>
-            <label id="evaluation-upload">PowerPoint, PDF, or Word file
+            <label id="evaluation-upload" class="evaluation-upload">
+              <span class="evaluation-upload-button">Upload Slide</span>
               <input name="file" type="file" accept=".ppt,.pptx,.pdf,.docx">
+              <span id="evaluation-file-name" class="muted">No file selected</span>
             </label>
             <label id="evaluation-section" hidden>Sample section
               <select name="section">

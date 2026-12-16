@@ -126,9 +126,28 @@ body[data-evaluation-mode] .hero.compact nav { margin-bottom: 1.15rem; }
 .comparison-pane { display: grid; grid-template-rows: auto minmax(0, 1fr); min-width: 0; gap: .6rem; padding: 1rem; background: var(--paper); border: 1px solid var(--line); border-radius: 12px; }
 .comparison-pane h2, .comparison-pane h3 { font-size: 1rem; margin: 0; }
 .comparison-scroll { min-width: 0; max-height: min(65vh, 42rem); overflow: auto; overscroll-behavior: contain; }
+.comparison-scroll-slides { max-height: none; overflow: visible; }
 .comparison-scroll:focus-visible, .benchmark-table:focus-visible { outline: 2px solid var(--orange-deep); outline-offset: 2px; }
 .comparison-scroll pre { margin: 0; }
-.comparison-root { font-size: 1.25rem; font-weight: 750; line-height: 1.3; overflow-wrap: anywhere; }
+.comparison-slide-viewer { width: calc(100% - 5rem); }
+.comparison-slide-card { height: clamp(28rem, 68vh, 44rem); padding: 1.25rem clamp(1.25rem, 2vw, 2rem); }
+.comparison-slide-viewer .slide-nav-arrow { top: 50%; }
+.comparison-slide-card .slide-topic, .comparison-slide-card .slide-subtopic { margin-bottom: .35rem; }
+.comparison-pane .comparison-slide-title { margin: 0 0 .35rem; font-size: clamp(1.6rem, 2.5vw, 2.2rem); line-height: 1.18; }
+.comparison-slide-points { display: grid; gap: .3rem; margin: .15rem 0 0; padding-inline-start: 1.25rem; }
+.comparison-slide-points li { padding-inline-start: .1rem; font-size: 1.15rem; line-height: 1.3; overflow-wrap: anywhere; }
+.comparison-slide-count { margin: .55rem 0 0; color: var(--muted); font-size: .82rem; text-align: center; }
+.comparison-slide-details { margin-top: .5rem; }
+.comparison-slide-details > summary { cursor: pointer; color: var(--muted); font-size: .85rem; }
+.comparison-slide-details ul { display: grid; gap: .35rem; margin: .5rem 0 0; padding-inline-start: 1.25rem; }
+.comparison-slide-details li { overflow-wrap: anywhere; }
+.comparison-question-count { width: fit-content; padding: .2rem .55rem; border-radius: 999px; background: var(--orange-soft); color: var(--ink); font-size: .82rem; font-weight: 700; }
+.comparison-root { margin: 0; font-size: 1.35rem; font-weight: 750; line-height: 1.3; overflow-wrap: anywhere; }
+.comparison-question { margin: .2rem 0; line-height: 1.35; overflow-wrap: anywhere; }
+.comparison-question-level-2 { font-size: 1.08rem; }
+.comparison-question-level-3 { font-size: 1rem; }
+.comparison-question-level-4 { font-size: .94rem; }
+.comparison-question-level-5 { font-size: .88rem; }
 .question-setup { margin: .55rem 0; color: var(--ink); font-size: .94rem; }
 .comparison-pyramid > .question-setup { margin: .65rem 0 .9rem; max-width: 60ch; }
 .source-references { font-size: .82rem; color: var(--muted); }
@@ -160,7 +179,15 @@ body[data-evaluation-mode] .hero.compact nav { margin-bottom: 1.15rem; }
   max-width: 100%; min-width: 0; width: 100%; padding: .55rem .65rem; font: inherit;
   border: 1px solid var(--muted); border-radius: 8px; background: #fff; color: var(--ink);
 }
-.evaluation input[type="file"] { padding: .4rem; }
+#evaluation-upload { position: relative; display: flex; align-items: center; gap: .75rem; }
+#evaluation-upload input[type="file"] {
+  position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden;
+  clip: rect(0, 0, 0, 0); clip-path: inset(50%); white-space: nowrap; border: 0;
+}
+.evaluation-upload-button { display: inline-flex; align-items: center; padding: .65rem 1rem; border: 1px solid var(--orange-deep); border-radius: 10px; background: var(--orange); color: var(--ink); font-weight: 700; cursor: pointer; }
+#evaluation-upload:hover .evaluation-upload-button { background: var(--orange-deep); color: #fff; }
+#evaluation-upload:focus-within .evaluation-upload-button { outline: 2px solid var(--orange-deep); outline-offset: 3px; }
+#evaluation-file-name { min-width: 0; overflow-wrap: anywhere; }
 .evaluation details > summary { cursor: pointer; font-weight: 600; margin-bottom: .35rem; }
 .evaluation select:focus-visible, .evaluation input:focus-visible, .evaluation textarea:focus-visible,
 .evaluation button:focus-visible, .evaluation a:focus-visible, .evaluation summary:focus-visible {
@@ -186,6 +213,28 @@ body[data-evaluation-mode] .hero.compact nav { margin-bottom: 1.15rem; }
 #evaluation-report-body, #evaluation-quality-results { display: grid; min-width: 0; gap: .75rem; }
 .evaluation .benchmark-table th, .evaluation .benchmark-table td { font-variant-numeric: tabular-nums; }
 .evaluation .benchmark-table details { min-width: 8rem; }
+.benchmark-metrics-table { border: 1px solid var(--line); border-radius: 12px; background: var(--paper); }
+.benchmark-metrics-table table { min-width: 62rem; }
+.benchmark-metrics-table th, .benchmark-metrics-table td { padding: .55rem .65rem; border: 1px solid var(--line); vertical-align: middle; }
+.benchmark-metrics-table thead th { background: #f6ead7; }
+.benchmark-metrics-table tbody tr:nth-child(even) { background: #fffaf2; }
+.benchmark-metrics-table tbody th { white-space: nowrap; }
+.benchmark-sortable { cursor: pointer; user-select: none; }
+.benchmark-sortable:focus-visible { outline: 2px solid var(--orange-deep); outline-offset: -2px; }
+.benchmark-sort-arrow { margin-left: .3rem; color: var(--muted); font-size: .8rem; }
+.benchmark-sortable[aria-sort="ascending"] .benchmark-sort-arrow,
+.benchmark-sortable[aria-sort="descending"] .benchmark-sort-arrow { color: var(--orange-deep); }
+.benchmark-metric-tag { display: inline-block; padding: .15rem .45rem; border-radius: 999px; font-weight: 650; white-space: nowrap; }
+.metric-good { background: #e2f3e8; color: #155b33; }
+.metric-partial { background: #fff0c8; color: #654800; }
+.metric-bad { background: #fbe2df; color: #8b241c; }
+.metric-neutral { background: #f1eee8; color: #57483c; }
+.benchmark-metrics-table details { max-width: 15rem; font-size: .8rem; overflow-wrap: anywhere; }
+.benchmark-metrics-table details > summary { cursor: pointer; }
+.benchmark-metrics-table details p { margin: .3rem 0; }
+.benchmark-stage-breakdown > summary { font-weight: 650; }
+.benchmark-stage-list, .benchmark-stage-parts { margin: .3rem 0; padding-inline-start: 1.1rem; }
+.benchmark-stage-list > li + li, .benchmark-stage-parts > li + li { margin-top: .2rem; }
 
 .slide-viewer { position: relative; display: block; width: calc(100% - 7rem); margin-inline: auto; }
 .slide-nav-arrow { position: absolute; z-index: 2; top: 25%; transform: translateY(-50%); display: grid; place-items: center; width: 3rem; height: 3rem; padding: 0; border: 0; background: transparent; color: transparent; font-size: 0; }

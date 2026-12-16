@@ -24,9 +24,9 @@ from pydantic import BaseModel, Field, ValidationError
 from app import llm
 from app.metrics import with_latency_breakdown
 from app.pipeline.extract import SUPPORTED_EXTENSIONS, extract
-from app.pipeline.run_deck import APPROACHES
+from app.pipeline.run_deck import APPROACHES, make_slides
 from app.pptx_export import powerpoint_attachment, powerpoint_download
-from app.slide_composition import METHODS as COMPOSITION_METHODS
+from app.slide_composition import METHODS as COMPOSITION_METHODS, compose, lesson_cards
 from evaluation.compose_benchmark import composition_csv, fixed_plan, run_composition
 from evaluation.pricing import deepseek_flash_estimate
 from evaluation.run_all import run, utc_now, write_results_csv
@@ -233,11 +233,34 @@ def source_snapshot(path, row):
     raise HTTPException(400, "This saved run has no source slides for review. Run the deck from the evaluation page.")
 
 
+def restore_saved_slides(path, row, plan):
+    snapshot = path / "source.json"
+    if snapshot.exists():
+        plan = fixed_plan(plan, read_json(snapshot))
+    pyramid = plan.get("pyramid")
+    if plan.get("slides") or not pyramid:
+        return plan
+    try:
+        source = source_snapshot(path, row)
+    except HTTPException as exc:
+        if exc.status_code != 400:
+            raise
+        return plan
+    visuals = source["visuals"]
+    return {**plan, "slides": make_slides(pyramid, source["units"], visuals), "visuals": visuals}
+
+
 def questions(tree):
     content = [{"question": tree["question"], "ids": tree["ids"]}] if tree["ids"] else []
     for child in tree["children"]:
         content.extend(questions(child))
     return content
+
+
+def count_questions(tree):
+    if not isinstance(tree, dict) or not tree.get("question"):
+        return 0
+    return 1 + sum(count_questions(child) for child in tree.get("children", []))
 
 
 def review_manifest(root, owner, setup):
@@ -384,10 +407,19 @@ def build_router(output_root, current_user):
 
     @router.get("/benchmarks/{batch_id}")
     def get_benchmark(batch_id: str, user=Depends(current_user)):
-        path, _ = batch_path(output_root(), user["id"], batch_id)
+        path, output = batch_path(output_root(), user["id"], batch_id)
         state = batch_summary(path)
         report = path / "results.json"
         rows = read_json(report) if state["status"] == "finished" and report.exists() else []
+        counts = {}
+        for row in rows:
+            run_id = row.get("run_id") if row.get("phase") == "methods" else row.get("tree_run_id")
+            if run_id and run_id not in counts:
+                try:
+                    counts[run_id] = count_questions(read_json(output / f"{run_id}.json").get("pyramid"))
+                except (OSError, ValueError):
+                    counts[run_id] = None
+            row["question_count"] = counts.get(run_id)
         return {**state, "rows": [{**with_latency_breakdown(row), **deepseek_flash_estimate(row)} for row in rows]}
 
     @router.get("/benchmarks/{batch_id}/results.csv")
@@ -415,8 +447,7 @@ def build_router(output_root, current_user):
         target = output / f"{run_id}.json"
         if row["phase"] != "methods" or not target.is_file():
             raise HTTPException(404, "This benchmark run has no exported study slides.")
-        snapshot = path / "source.json"
-        result = fixed_plan(read_json(target), read_json(snapshot) if snapshot.exists() else None)
+        result = restore_saved_slides(path, row, read_json(target))
         if not result.get("slides"):
             raise HTTPException(404, "This benchmark run has no exported study slides.")
         source = Path(result.get("source_name") or "study-slides").stem
@@ -504,15 +535,21 @@ def build_router(output_root, current_user):
         path, output, row = saved_benchmark_run(batch_id, run_id, user)
         if row["phase"] == "methods":
             plan = read_json(output / f"{run_id}.json")
-            return {"plan_text": plan["plan_text"], "pyramid": plan.get("pyramid"),
-                    "has_study_slides": bool(plan.get("slides"))}
-        suffix = f"-{row['max_output_tokens']}" if row["requested_planner"] == "llm" and row.get("max_output_tokens") else ""
-        planner_file = path / f"planner-{row['requested_planner']}{suffix}.txt"
-        if not planner_file.exists():
-            planner_file = path / f"planner-{row['requested_planner']}.txt"
-        tree_path = output / f'{row["tree_run_id"]}.json'
-        return {"plan_text": planner_file.read_text(encoding="utf-8"),
-                "pyramid": read_json(tree_path).get("pyramid") if tree_path.exists() else None}
+            plan_text = plan["plan_text"]
+        else:
+            suffix = f"-{row['max_output_tokens']}" if row["requested_planner"] == "llm" and row.get("max_output_tokens") else ""
+            planner_file = path / f"planner-{row['requested_planner']}{suffix}.txt"
+            if not planner_file.exists():
+                planner_file = path / f"planner-{row['requested_planner']}.txt"
+            plan_text = planner_file.read_text(encoding="utf-8")
+            tree_path = output / f'{row["tree_run_id"]}.json'
+            plan = read_json(tree_path) if tree_path.exists() else {}
+        plan = restore_saved_slides(path, row, plan)
+        slides = plan.get("slides", [])
+        scenes, _ = compose(plan, "rules", {}) if slides else ([], 0)
+        return {"plan_text": plan_text, "pyramid": plan.get("pyramid"), "slides": slides,
+                "has_study_slides": bool(slides) and row["phase"] == "methods",
+                "lesson_slides": lesson_cards(scenes, include_notes=True), "visuals": plan.get("visuals", [])}
 
     @router.get("/reviews")
     def get_reviews(user=Depends(current_user)):

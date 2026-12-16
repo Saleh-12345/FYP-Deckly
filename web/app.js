@@ -127,10 +127,11 @@ function initHistoryPicker() {
       (runs || []).forEach((run) => {
         const date = new Date(run.transformed_at);
         const when = Number.isNaN(date.getTime()) ? "" : " · " + date.toLocaleString();
-        select.append(new Option(run.filename + when, run.id));
+        const method = run.approach ? " · " + (METHODS[run.approach] || run.approach) : "";
+        select.append(new Option(run.filename + method + when, run.id));
       });
       select.disabled = !runs || !runs.length;
-      status.textContent = runs && runs.length ? "" : "Completed transformations will appear here.";
+      status.textContent = runs && runs.length ? "" : "Completed runs will appear here.";
     })
     .catch((error) => {
       select.replaceChildren(new Option("Saved decks unavailable", ""));

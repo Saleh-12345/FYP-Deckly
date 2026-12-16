@@ -1,6 +1,7 @@
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from docx import Document
@@ -81,8 +82,28 @@ class ExtractionFormatTests(unittest.TestCase):
         path = self.root / "legacy.ppt"
         path.write_bytes(b"not parsed without a converter")
         with patch("app.pipeline.extract.shutil.which", return_value=None):
-            with self.assertRaisesRegex(ValueError, "requires LibreOffice"):
+            with self.assertRaisesRegex(ValueError, "requires LibreOffice or Microsoft PowerPoint"):
                 extract(path)
+
+    def test_legacy_ppt_uses_powerpoint_when_libreoffice_is_missing(self):
+        path = self.root / "legacy.ppt"
+        path.write_bytes(b"legacy presentation")
+
+        def fake_conversion(command, **kwargs):
+            Path(kwargs["env"]["DECKLY_PPT_TARGET"]).write_bytes(b"converted presentation")
+            return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+        def executable(name):
+            return "powershell.exe" if name == "powershell.exe" else None
+
+        with patch("app.pipeline.extract.shutil.which", side_effect=executable), \
+                patch("app.pipeline.extract.subprocess.run", side_effect=fake_conversion) as convert, \
+                patch("app.pipeline.extract._extract_pptx", return_value=([], [], [], None)) as read:
+            result = extract(path, with_visuals=True)
+
+        self.assertEqual(result, ([], [], [], None))
+        self.assertIn("-Command", convert.call_args.args[0])
+        self.assertEqual(read.call_args.args[1:], (True, None))
 
 
 if __name__ == "__main__":

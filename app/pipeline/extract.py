@@ -1,5 +1,6 @@
 """Read a .pptx into units with stable IDs like S4.2 (slide 4, unit 2)."""
 import base64
+import os
 import re
 import shutil
 import subprocess
@@ -174,6 +175,54 @@ def _extract_docx(path, with_visuals=False):
     return result
 
 
+def _convert_legacy_ppt_with_powerpoint(path, target):
+    powershell = shutil.which("powershell.exe") or shutil.which("powershell")
+    if not powershell:
+        raise ValueError("Reading legacy .ppt files requires LibreOffice or Microsoft PowerPoint on Windows.")
+
+    script = r"""
+$ErrorActionPreference = 'Stop'
+$app = $null
+$presentation = $null
+$failure = $null
+try {
+    $app = New-Object -ComObject PowerPoint.Application
+    $app.AutomationSecurity = 3
+    $app.DisplayAlerts = 1
+    $presentation = $app.Presentations.Open($env:DECKLY_PPT_SOURCE, $true, $false, $false)
+    $presentation.SaveAs($env:DECKLY_PPT_TARGET, 24)
+} catch {
+    $failure = $_.Exception.Message
+} finally {
+    if ($null -ne $presentation) {
+        try { $presentation.Close() } catch { if (-not $failure) { $failure = $_.Exception.Message } }
+    }
+    if ($null -ne $app) {
+        try { $app.Quit() } catch { if (-not $failure) { $failure = $_.Exception.Message } }
+    }
+}
+if ($failure) {
+    [Console]::Error.WriteLine($failure)
+    exit 1
+}
+"""
+    environment = os.environ.copy()
+    environment["DECKLY_PPT_SOURCE"] = str(path)
+    environment["DECKLY_PPT_TARGET"] = str(target)
+    try:
+        conversion = subprocess.run(
+            [powershell, "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", script],
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120, check=False,
+            env=environment, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise ValueError("Microsoft PowerPoint conversion of the legacy .ppt file timed out.") from exc
+    if conversion.returncode or not target.is_file():
+        detail = (conversion.stderr or conversion.stdout).strip()
+        message = "Microsoft PowerPoint could not convert this legacy .ppt file to .pptx."
+        raise ValueError(f"{message} {detail}" if detail else message)
+
+
 def extract(path, with_visuals=False, slide_range=None):
     """Extract source units from PPT/PPTX, PDF, or DOCX files."""
     path = Path(path)
@@ -188,20 +237,21 @@ def extract(path, with_visuals=False, slide_range=None):
         return _extract_docx(path, with_visuals)
     if extension == ".ppt":
         converter = shutil.which("soffice") or shutil.which("libreoffice")
-        if not converter:
-            raise ValueError("Reading legacy .ppt files requires LibreOffice. Install LibreOffice or save the file as .pptx.")
         with tempfile.TemporaryDirectory(prefix="deckly-ppt-convert-") as temp:
             output = Path(temp)
-            try:
-                conversion = subprocess.run(
-                    [converter, "--headless", "--convert-to", "pptx", "--outdir", str(output), str(path)],
-                    capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120, check=False,
-                )
-            except subprocess.TimeoutExpired as exc:
-                raise ValueError("Legacy .ppt conversion timed out.") from exc
             converted = output / f"{path.stem}.pptx"
-            if conversion.returncode or not converted.is_file():
-                raise ValueError("LibreOffice could not convert this legacy .ppt file to .pptx.")
+            if converter:
+                try:
+                    conversion = subprocess.run(
+                        [converter, "--headless", "--convert-to", "pptx", "--outdir", str(output), str(path)],
+                        capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120, check=False,
+                    )
+                except subprocess.TimeoutExpired as exc:
+                    raise ValueError("Legacy .ppt conversion timed out.") from exc
+                if conversion.returncode or not converted.is_file():
+                    raise ValueError("LibreOffice could not convert this legacy .ppt file to .pptx.")
+            else:
+                _convert_legacy_ppt_with_powerpoint(path, converted)
             return _extract_pptx(converted, with_visuals, slide_range)
     raise ValueError(f"Supported file types are {', '.join(sorted(SUPPORTED_EXTENSIONS))}.")
 
