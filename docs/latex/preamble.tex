@@ -1,0 +1,157 @@
+% =====================================================================
+%  preamble.tex  --  shared formatting for SRS.tex and SDS.tex
+%  Compiler: pdfLaTeX (Overleaf default). No bibtex run is needed.
+% =====================================================================
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage[a4paper,margin=2.3cm,headheight=15pt]{geometry}
+\usepackage{microtype}
+\usepackage{setspace}
+\setstretch{1.12}
+\usepackage[table]{xcolor}
+\usepackage{graphicx}
+\usepackage{array,booktabs,tabularx,longtable,xltabular,multirow,makecell}
+\usepackage{enumitem}
+\usepackage{amsmath,amssymb}
+\usepackage{float}
+\usepackage{caption}
+\usepackage{fancyhdr}
+\usepackage{titlesec}
+\usepackage{lastpage}
+\usepackage{pdflscape}
+\usepackage{pifont}
+\usepackage{listings}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes.geometric,shapes.multipart,fit,calc,backgrounds}
+\usepackage[obeyspaces,spaces]{url}
+\usepackage[hidelinks,bookmarksnumbered]{hyperref}
+
+% ---------- colours ----------
+\definecolor{deckblue}{HTML}{1F3A5F}
+\definecolor{deckaccent}{HTML}{2E6DA4}
+\definecolor{decklight}{HTML}{E8EEF5}
+\definecolor{deckgrey}{HTML}{5F6B7A}
+\definecolor{okgreen}{HTML}{1E7B34}
+\definecolor{partamber}{HTML}{A66300}
+\definecolor{planred}{HTML}{9B1C1C}
+
+% ---------- headings ----------
+\titleformat{\section}{\Large\bfseries\color{deckblue}}{\thesection}{0.8em}{}
+\titleformat{\subsection}{\large\bfseries\color{deckblue}}{\thesubsection}{0.7em}{}
+\titleformat{\subsubsection}{\normalsize\bfseries\color{deckaccent}}{\thesubsubsection}{0.6em}{}
+\titlespacing*{\section}{0pt}{16pt}{8pt}
+\titlespacing*{\subsection}{0pt}{12pt}{6pt}
+\setcounter{secnumdepth}{3}
+\setcounter{tocdepth}{2}
+
+% ---------- captions, lists, tables ----------
+\captionsetup{font=small,labelfont={bf,color=deckblue},skip=6pt}
+\captionsetup[table]{position=top}
+\setlist{itemsep=2pt,topsep=4pt}
+\renewcommand{\arraystretch}{1.25}
+\newcolumntype{L}[1]{>{\raggedright\arraybackslash}p{#1}}
+\newcolumntype{C}[1]{>{\centering\arraybackslash}p{#1}}
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+\newcommand{\hd}[1]{\textbf{\color{white}#1}}
+\newcommand{\headrow}{\rowcolor{deckblue}}
+
+% ---------- inline helpers ----------
+\newcommand{\RepoLink}{\expandafter\url\expandafter{\RepoURL}}
+% \code breaks lines after _ . / (url package); \codeb is for text that contains braces
+\DeclareUrlCommand\code{\urlstyle{tt}}
+\newcommand{\codeb}[1]{\texttt{\detokenize{#1}}}
+\newcommand{\req}[1]{\textbf{#1}}
+\newcommand{\stImpT}{\textcolor{okgreen}{\textbf{Implemented \& tested}}}
+\newcommand{\stImp}{\textcolor{okgreen}{\textbf{Implemented}}}
+\newcommand{\stPart}{\textcolor{partamber}{\textbf{Partial}}}
+\newcommand{\stPlan}{\textcolor{planred}{\textbf{Planned}}}
+\newcommand{\pass}{\textcolor{okgreen}{\textbf{Pass}}}
+\newcommand{\fail}{\textcolor{planred}{\textbf{Fail}}}
+\newcommand{\notrun}{\textcolor{deckgrey}{\textbf{Not run}}}
+\newcommand{\cmark}{\textcolor{okgreen}{\ding{51}}}
+\newcommand{\pmark}{\textcolor{partamber}{$\circ$}}
+\newcommand{\todo}[1]{\textcolor{planred}{[#1]}}
+
+\lstset{basicstyle=\ttfamily\small,columns=fullflexible,keepspaces=true,
+        breaklines=true,frame=single,rulecolor=\color{deckgrey!50},
+        backgroundcolor=\color{decklight!60},xleftmargin=4pt,xrightmargin=4pt,
+        numbers=none,showstringspaces=false}
+
+% ---------- TikZ styles shared by all diagrams ----------
+\tikzset{
+  box/.style={draw=deckblue,thick,rounded corners=3pt,fill=decklight,align=center,
+              font=\small,minimum height=9mm,inner sep=4pt},
+  ext/.style={draw=deckgrey,thick,dashed,rounded corners=3pt,fill=white,align=center,
+              font=\small,minimum height=9mm,inner sep=4pt},
+  store/.style={draw=deckblue,thick,cylinder,shape border rotate=90,aspect=0.18,
+                fill=decklight,align=center,font=\small,minimum height=12mm,minimum width=20mm},
+  actor/.style={draw=deckblue,thick,fill=white,align=center,font=\small,
+                rounded corners=8pt,minimum height=8mm,inner sep=4pt},
+  usecase/.style={draw=deckblue,thick,ellipse,fill=decklight,align=center,
+                  font=\footnotesize,minimum height=8mm,inner sep=2pt},
+  arr/.style={-{Stealth[length=2.4mm]},thick,draw=deckblue},
+  darr/.style={-{Stealth[length=2.4mm]},thick,dashed,draw=deckgrey},
+  lbl/.style={font=\scriptsize,fill=white,inner sep=1.5pt,align=center},
+  group/.style={draw=deckaccent,thick,dashed,rounded corners=5pt,inner sep=7pt},
+  grouplabel/.style={font=\footnotesize\bfseries,text=deckaccent,anchor=north west},
+  lifeline/.style={draw=deckgrey,dashed},
+  msg/.style={-{Stealth[length=2mm]},draw=deckblue,thick},
+  ret/.style={-{Stealth[length=2mm]},draw=deckgrey,dashed},
+  entity/.style={draw=deckblue,thick,rectangle split,rectangle split parts=2,
+                 rectangle split part fill={deckblue,white},align=left,font=\footnotesize,
+                 inner sep=3pt,text width=40mm},
+  state/.style={draw=deckblue,thick,rounded corners=6pt,fill=decklight,font=\small,
+                minimum height=8mm,minimum width=22mm,align=center},
+}
+% sequence-diagram helpers: \seqmsg{from x}{to x}{y}{label}
+\newcommand{\seqmsg}[4]{\draw[msg] (#1,#3) -- node[lbl,above]{#4} (#2,#3);}
+\newcommand{\seqret}[4]{\draw[ret] (#1,#3) -- node[lbl,above]{#4} (#2,#3);}
+% white bold header for entity boxes
+\newcommand{\ent}[1]{\textcolor{white}{\textbf{#1}}}
+
+% ---------- page style ----------
+\newcommand{\SetupPageStyle}[2]{% #1 = short doc name, #2 = version
+  \pagestyle{fancy}\fancyhf{}
+  \fancyhead[L]{\small\color{deckgrey}\ProjectTitle{} \,|\, #1}
+  \fancyhead[R]{\small\color{deckgrey}Version #2}
+  \fancyfoot[L]{\small\color{deckgrey}\GroupID{} \,|\, \School, NUST}
+  \fancyfoot[R]{\small\color{deckgrey}Page \thepage{} of \pageref{LastPage}}
+  \renewcommand{\headrulewidth}{0.4pt}
+  \renewcommand{\footrulewidth}{0.4pt}
+}
+
+% ---------- title page ----------
+\newcommand{\MakeTitlePage}[3]{% #1 = document title, #2 = document code, #3 = version
+  \begin{titlepage}
+    \centering
+    \IfFileExists{\LogoFile}{\includegraphics[height=3.2cm]{\LogoFile}\par\vspace{0.6cm}}{\vspace*{1.2cm}}
+    {\large\textsc{\University}\par}
+    {\normalsize \School\par}
+    {\normalsize \Department\par}
+    \vspace{1.6cm}
+    {\color{deckblue}\rule{\linewidth}{1.2pt}\par}\vspace{0.5cm}
+    {\Huge\bfseries\color{deckblue} #1\par}\vspace{0.4cm}
+    {\LARGE\bfseries \ProjectTitle\par}\vspace{0.2cm}
+    {\large \ProjectSubtitle\par}
+    \vspace{0.4cm}{\color{deckblue}\rule{\linewidth}{1.2pt}\par}
+    \vspace{0.4cm}
+    {\normalsize Final Year Design Project (FYDP) \,--\, Mid Defence Submission\par}
+    \vspace{1.2cm}
+    \begin{tabular}{L{4.2cm}L{8.6cm}}
+      \toprule
+      \textbf{Document ID}   & #2 \\
+      \textbf{Version}       & #3 \\
+      \textbf{Date}          & \DocDate \\
+      \textbf{Group ID}      & \GroupID \\
+      \textbf{Team}          & \MemberA{} (\RegA) \newline \MemberB{} (\RegB) \newline \MemberC{} (\RegC) \\
+      \textbf{Supervisor}    & \Supervisor \\
+      \textbf{Co-supervisor} & \CoSupervisor \\
+      \textbf{Repository}    & \RepoLink \\
+      \textbf{Baseline code} & commit \texttt{\BaselineCommit}, branch \code{main} \\
+      \bottomrule
+    \end{tabular}
+    \vfill
+    {\small\color{deckgrey} Prepared for the SEECS FYDP Mid Defence Evaluation.}
+  \end{titlepage}
+}

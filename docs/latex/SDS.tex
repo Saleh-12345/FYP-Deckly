@@ -1,0 +1,759 @@
+% =====================================================================
+%  Deckly -- System Design Specification (SDS)
+%  Compile with pdfLaTeX on Overleaf. Main document: SDS.tex
+%  Edit names, IDs and dates in meta.tex.
+% =====================================================================
+\documentclass[11pt,a4paper]{article}
+\input{preamble}
+\input{meta}
+
+\newcommand{\DocVersion}{1.0}
+\hypersetup{pdftitle={Deckly - System Design Specification},pdfauthor={Deckly team}}
+
+\begin{document}
+
+\MakeTitlePage{System Design Specification}{DECKLY-SDS-001}{\DocVersion}
+\SetupPageStyle{System Design Specification}{\DocVersion}
+\pagenumbering{roman}
+
+% =====================================================================
+\section*{Document Control}
+\addcontentsline{toc}{section}{Document Control}
+
+\subsection*{Version History}
+\begin{tabularx}{\textwidth}{L{1.3cm}L{2.5cm}L{2.6cm}Y}
+\headrow \hd{Version} & \hd{Date} & \hd{Author} & \hd{Change summary} \\
+0.1 & \PDDate & Team & Proposal Defence design notes (\texttt{ARCHITECTURE.md}): module chain, open design questions. \\
+0.5 & 14 Dec 2026 & Team & Architecture section updated for the implemented stack; metrics design (commit \texttt{36b0795}). \\
+1.0 & \DocDate & Team & Formal SDS against commit \texttt{\BaselineCommit}. Architecture, design decisions with alternatives, requirement-to-component mapping, data model, sequence and state diagrams, NFR design, test design with executed results, coverage matrix, defect log, MVS evidence and risk register. \\
+\end{tabularx}
+
+\subsection*{Approval}
+\begin{tabularx}{\textwidth}{L{3.2cm}L{4.6cm}Y L{2.4cm}}
+\headrow \hd{Role} & \hd{Name} & \hd{Signature} & \hd{Date} \\
+Supervisor & \Supervisor & & \\
+Team member & \MemberA & & \\
+Team member & \MemberB & & \\
+Team member & \MemberC & & \\
+\end{tabularx}
+
+\subsection*{Related Documents}
+\begin{tabularx}{\textwidth}{L{3.6cm}Y}
+\headrow \hd{Document} & \hd{Relationship} \\
+DECKLY-SRS-001 v1.0 & Software Requirements Specification. Source of every FR, NFR, UC, SH and CON identifier used here. The glossary is in SRS Section 1.4. \\
+\texttt{README.md} & Installation, operation and benchmark reproduction commands. \\
+\end{tabularx}
+
+\clearpage
+\tableofcontents
+\listoffigures
+\listoftables
+\clearpage
+\pagenumbering{arabic}
+
+% =====================================================================
+\section{Introduction}
+
+\subsection{Purpose}
+This System Design Specification (SDS) describes how \ProjectTitle{} meets the requirements in DECKLY-SRS-001. It covers the architecture and its components, the key design decisions and the alternatives rejected, the detailed design (data model, module structure, interactions and algorithms), how each non-functional requirement is handled, and the test design with executed results. The structure follows IEEE 1016 \cite{ieee1016}. The test documentation follows ISO/IEC/IEEE 29119-3 \cite{iso29119}.
+
+\subsection{Scope}
+The design covers the Mid Defence MVS at commit \texttt{\BaselineCommit}: lecture-level restructuring of one \code{.pptx} deck, six pyramid-building methods, validation, slide planning, persistence, metrics, benchmarking, blind review and accounts. Planned items (FR-27, FR-28, FR-30) are described only where the current design must leave room for them.
+
+\subsection{Design Goals}
+The following goals come from the SRS. They decide most trade-offs in Section~\ref{sec:decisions}.
+\begin{enumerate}[label=G-\arabic*]
+  \item \textbf{Completeness by construction}: never lose or invent source content (FR-12, FR-13, NFR-7, NFR-8, CON-4).
+  \item \textbf{Runs on a student laptop}, offline where possible, at zero cost (CON-2, CON-5, NFR-5, NFR-16, NFR-17).
+  \item \textbf{Survives unreliable free providers} (FR-21, NFR-9, CON-6).
+  \item \textbf{Measurable and fair comparison of methods} (FR-22 to FR-25, NFR-10, NFR-11).
+  \item \textbf{Swappable methods} behind one interface, so the research track can replace a method without touching the rest (NFR-15).
+\end{enumerate}
+
+\subsection{References}
+See the reference list at the end of this document. Terms follow the SRS glossary.
+
+% =====================================================================
+\section{Architectural Design}\label{sec:arch}
+
+\subsection{Architectural Style}
+\ProjectTitle{} is a \textbf{client--server modular monolith} with a \textbf{pipes-and-filters} processing core:
+\begin{itemize}
+  \item A static browser client talks to one FastAPI process over a JSON REST interface.
+  \item Inside the process, four layers depend only downwards: presentation $\rightarrow$ API $\rightarrow$ pipeline $\rightarrow$ data and gateways.
+  \item The pipeline is a fixed chain of filters: extract $\rightarrow$ build pyramid $\rightarrow$ validate coverage $\rightarrow$ normalise questions $\rightarrow$ plan $\rightarrow$ check fidelity. Each filter receives and returns plain data (lists of units, a tree, a string). The method filter is chosen at run time from a registry, which meets goal G-5.
+  \item All model traffic goes through one gateway (\code{app/llm.py}), so retries, fallback, caching, pinning and metrics are handled in one place.
+\end{itemize}
+
+\subsection{Architecture Diagram}
+\begin{figure}[H]
+\centering
+\resizebox{\textwidth}{!}{%
+\begin{tikzpicture}[node distance=5mm and 6mm]
+  % presentation
+  \node[box,minimum width=24mm] (home) {Home /\\Upload};
+  \node[box,minimum width=24mm,right=of home] (resu) {Results\\viewer};
+  \node[box,minimum width=24mm,right=of resu] (eng) {Engineering\\\& evaluation};
+  \node[box,minimum width=24mm,right=of eng] (login) {Sign in};
+  \node[box,minimum width=24mm,right=of login] (revw) {Reviewer\\view};
+  \node[group,fit=(home)(revw),label={[grouplabel]north west:C-1 Presentation layer (static HTML/JS, browser)}] (pres) {};
+  % api
+  \node[box,minimum width=44mm,below=16mm of resu] (srv) {C-2 API server\\\scriptsize\code{app/server.py}};
+  \node[box,minimum width=34mm,right=8mm of srv] (evapi) {C-4 Evaluation API\\\scriptsize\code{evaluation_api.py}};
+  \node[box,minimum width=28mm,right=8mm of evapi] (auth) {C-3 Accounts\\\scriptsize\code{accounts.py}};
+  \node[group,fit=(srv)(auth),label={[grouplabel]north west:API layer (FastAPI / Uvicorn)}] (api) {};
+  % pipeline
+  \node[box,below=30mm of srv,xshift=-30mm] (ext) {C-6 Extractor\\\scriptsize OCR, IDs};
+  \node[box,right=of ext] (meth) {C-7 Methods\\\scriptsize 6 registered};
+  \node[box,right=of meth] (chk) {C-8 Coverage\\validator};
+  \node[box,right=of chk] (cur) {C-9 Curiosity\\normaliser};
+  \node[box,right=of cur] (pln) {C-10 Slide\\planner};
+  \node[box,right=of pln] (fid) {C-11 Fidelity\\checker};
+  \node[box,above=5mm of meth,minimum width=40mm] (orch) {C-5 Pipeline orchestrator \scriptsize\code{run_deck.py}};
+  \node[box,right=10mm of orch,minimum width=44mm] (bench) {C-14 Benchmark runner \& scoring\\\scriptsize\code{evaluation/}};
+  \node[group,fit=(ext)(fid)(orch)(bench),label={[grouplabel]north west:Pipeline layer}] (pipe) {};
+  % gateway + data
+  \node[box,below=16mm of chk,minimum width=36mm] (gw) {C-12 LLM gateway\\\scriptsize lanes, retries, cache, pinning};
+  \node[box,left=8mm of gw,minimum width=26mm] (met) {C-13 Metrics};
+  \node[box,right=8mm of gw,minimum width=26mm] (prm) {C-15 Prompt\\templates};
+  \node[store,below=12mm of met,xshift=-26mm] (json) {Results \&\\metrics JSON};
+  \node[store,right=6mm of json] (sql) {SQLite\\\scriptsize users, reviews\\\scriptsize (C-3, C-4)};
+  \node[store,right=6mm of sql] (cache) {Response\\cache};
+  \node[ext,right=16mm of prm] (prov) {External LLM providers\\\scriptsize OpenRouter, Gemini, Groq,\\\scriptsize Mistral, OpenCode};
+  \node[ext,left=16mm of ext] (local) {Local models\\\scriptsize RapidOCR (ONNX)\\\scriptsize MiniLM (FastEmbed)};
+  % arrows
+  \draw[arr] (pres.south) -- node[lbl,right]{HTTP/JSON} (api.north-|pres.south);
+  \draw[arr] (srv) -- (orch);
+  \draw[arr] (evapi) -- (bench);
+  \draw[arr] (bench) -- (orch);
+  \draw[arr] (orch) -- (meth);
+  \draw[arr] (ext) -- (meth); \draw[arr] (meth) -- (chk); \draw[arr] (chk) -- (cur); \draw[arr] (cur) -- (pln); \draw[arr] (pln) -- (fid);
+  \draw[arr] (meth.south) -- (gw); \draw[arr] (chk.south) -- (gw); \draw[arr] (pln.south) -- (gw);
+  \draw[arr] (gw) -- (prm); \draw[arr] (gw) -- (met);
+  \draw[arr] (prm) -- node[lbl,above]{HTTPS} (prov);
+  \draw[darr] (ext) -- (local);
+  \draw[arr] (gw.south) |- (cache);
+  \draw[arr] (met.south) -- ++(0,-4mm) -| (json);
+\end{tikzpicture}}
+\caption{Layered architecture with component identifiers}\label{fig:arch}
+\end{figure}
+
+\subsection{Component Catalogue}
+{\footnotesize
+\begin{xltabular}{\textwidth}{L{0.9cm}L{2.3cm}Y L{4.3cm}}
+\caption{Components, responsibilities and provided interfaces}\label{tab:components}\\
+\headrow \hd{ID} & \hd{Component (files)} & \hd{Responsibility} & \hd{Provided interface} \\ \endfirsthead
+\headrow \hd{ID} & \hd{Component (files)} & \hd{Responsibility} & \hd{Provided interface} \\ \endhead
+C-1 & Presentation (\code{web/*.html}, \code{app.js}, \code{evaluation.js}, \code{style.css}) & Upload with method selector, results viewer, Engineering page (coverage ledger, pyramid, metrics, benchmarks, comparison, reviews), sign-in, reviewer view. & Browser pages; calls the C-2 and C-4 endpoints. \\
+C-2 & API server (\code{app/server.py}) & Routes, upload handling, error-to-status mapping (400/501/502), result and history persistence, static file serving. & \code{POST /api/run}, \code{GET /api/history}, \code{/api/metrics}, \code{/api/health}, \code{/api/auth/*}. \\
+C-3 & Accounts (\code{app/accounts.py}) & Users, password hashing, sessions. & \code{register()}, \code{login()}, \code{new_session()}, \code{user_from_token()}, \code{end_session()}. \\
+C-4 & Evaluation API (\code{app/evaluation_api.py}) & Benchmark jobs on a single worker thread, owner-scoped storage, blind-review studies, invites and ratings. & \code{/api/evaluation/*} router (SRS, REST endpoints table). \\
+C-5 & Orchestrator (\code{pipeline/run_deck.py}) & Runs the filter chain, times stages, splits over-budget input, builds study cards. & \code{run_deck(path, approach, stats, planner)}, \code{run_extracted(source, ...)}, \code{APPROACHES} registry. \\
+C-6 & Extractor (\code{pipeline/extract.py}) & Reads slides, flattens groups, OCRs pictures, assigns \codeb{S{slide}.{n}} IDs, detects bold terms and formulas. & \code{extract(path, with_visuals, slide_range)} returns \code{(units, terms, visuals, ocr_error)}. \\
+C-7 & Methods (\code{single_prompt.py}, \code{stepwise.py}, \code{hybrid.py}) & Build a question pyramid from units. & \code{build_pyramid(units, stats)} returns a tree, one function per method. \\
+C-8 & Coverage validator (\code{check_ids.py}) & Remove invalid and duplicate IDs; re-ask for missing IDs (at most 3 times). & \code{ensure_all_placed(tree, units, stats, tries)} returns \code{(tree, missing)}. \\
+C-9 & Curiosity normaliser (\code{curiosity.py}) & Replace generic or answer-revealing questions; root ``think first'' setup. & \code{focus_questions(tree, units)}, \code{opening(units)}. \\
+C-10 & Slide planner (\code{slide_plan.py}) & LLM or deterministic plan, with automatic fallback and append-missing guard. & \code{write_plan(tree, units, stats, planner)} returns a string. \\
+C-11 & Fidelity checker (\code{check_details.py}) & Exact or normalised presence of formulas and terms in the plan. & \code{find_missed(units, terms, plan)} returns a list. \\
+C-12 & LLM gateway (\code{app/llm.py}) & Provider lanes, bounded retries, Retry-After handling, disk cache, JSON parsing and validation, pinned models, served-model check, token and cost capture. & \code{prompt()}, \code{ask_json()}, \code{ask_text()}, \code{use_pinned_model()}, \code{providers_status()}. \\
+C-13 & Metrics (\code{app/metrics.py}) & Stage timers, run summaries, bottleneck detection, CSV export. & \code{measure()}, \code{summarize()}, \code{save_metrics()}, \code{export_report()}. \\
+C-14 & Benchmark runner and scoring (\code{evaluation/run_all.py}, \code{score_structure.py}, \code{pricing.py}) & Repeated pinned runs on one extracted source, planner A/B, quality scores, cost estimate, CSV/JSON export. & \code{run(args, ...)}, \code{score(result, source)}, \code{deepseek_flash_estimate()}. \\
+C-15 & Prompt templates (\code{app/prompts/*.txt}) & Editable prompts with \code{<<NAME>>} placeholders: single, split, layer, hybrid, fix, plan, curiosity. & Loaded by \code{llm.prompt()}. \\
+C-16 & Storage (\code{data/}) & Result, metrics and benchmark JSON; SQLite databases; response and embedding cache. & File system (Section~\ref{sec:data}). \\
+\end{xltabular}
+}
+
+\subsection{Deployment View}
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[node distance=6mm]
+  \node[box,minimum width=34mm] (br) {Web browser\\\scriptsize HTML/JS client};
+  \node[box,right=14mm of br,minimum width=50mm,minimum height=26mm,align=left] (uv) {\textbf{Uvicorn process} (Python 3.10+)\\\scriptsize -- FastAPI app (C-2, C-3, C-4)\\\scriptsize -- pipeline (C-5 to C-11)\\\scriptsize -- benchmark worker thread (1)\\\scriptsize -- RapidOCR, MiniLM in-process};
+  \node[store,right=14mm of uv] (disk) {\code{data/}\\\scriptsize JSON, SQLite,\\\scriptsize cache};
+  \node[group,fit=(br)(uv)(disk),label={[grouplabel]north west:Student or lecturer laptop (Windows / macOS / Linux)}] (lap) {};
+  \node[ext,below=12mm of uv] (cloud) {LLM provider APIs (Internet)};
+  \draw[{Stealth}-{Stealth},thick,draw=deckblue] (br) -- node[lbl,above]{HTTP} node[lbl,below]{\scriptsize 127.0.0.1:8000} (uv);
+  \draw[{Stealth}-{Stealth},thick,draw=deckblue] (uv) -- (disk);
+  \draw[arr] (uv) -- node[lbl,right]{HTTPS, API key from \code{.env}} (cloud);
+\end{tikzpicture}
+\caption{Deployment diagram}\label{fig:deploy}
+\end{figure}
+
+% =====================================================================
+\section{Design Decisions and Alternatives}\label{sec:decisions}
+Each decision is recorded in Architecture Decision Record (ADR) form \cite{nygard}: the options considered, the choice made, the reason given in terms of requirements, and the consequence the team accepts.
+
+{\footnotesize
+\begin{xltabular}{\textwidth}{L{0.9cm}L{2.2cm}L{3.1cm}Y L{1.7cm}}
+\caption{Design decisions}\label{tab:decisions}\\
+\headrow \hd{ID} & \hd{Decision} & \hd{Alternatives considered} & \hd{Rationale and accepted consequence} & \hd{Drives} \\ \endfirsthead
+\headrow \hd{ID} & \hd{Decision} & \hd{Alternatives considered} & \hd{Rationale and accepted consequence} & \hd{Drives} \\ \endhead
+DD-1 & FastAPI (Python) backend & Django; Node.js/Express & The deck, OCR and embedding libraries are all Python, so one language covers the whole pipeline. Automatic OpenAPI docs at \code{/docs}. Lighter than Django for a JSON API. \emph{Consequence:} no built-in admin or ORM, which is not needed. & NFR-15, CON-5 \\
+DD-2 & Static HTML/JS front end served by FastAPI & Next.js/React (Proposal Defence baseline) & No Node toolchain or build step, one process to launch, works offline. \emph{Consequence:} less component reuse; UI logic in two plain JS files. & CON-5, NFR-16, CL-4 \\
+DD-3 & SQLite plus one JSON file per result & Supabase/PostgreSQL (baseline); MongoDB & Zero administration; results are easy to inspect, export and diff. \emph{Consequence:} single-host only, so a hosted multi-user deployment would need a server database. & CON-5, NFR-6, CL-4 \\
+DD-4 & Stable unit IDs with completeness enforced in code & Trust the prompt to ``keep all content''; compare text by similarity & LLMs omit and invent content \cite{hallucination}. IDs make completeness a set comparison: linear in the number of units, exact, and explainable. \emph{Consequence:} the model must echo IDs; malformed IDs are discarded and repaired. & FR-2, FR-12, FR-13, NFR-7, NFR-8, CON-4 \\
+DD-5 & Local RapidOCR, keeping the original image & Vision LLM per image; Tesseract & No deck images leave the machine, no cost, and no system-level install, unlike Tesseract. \emph{Consequence:} diagrams without text add little meaning, but the image is still shown. & FR-3, NFR-5, NFR-16, CL-5 \\
+DD-6 & Hybrid methods: group in code, let the LLM arrange only the groups & Whole deck in one prompt (Single); chunked LLM grouping (Stepwise) & Smaller prompts reduce cost and ``lost in the middle'' effects \cite{lostmiddle}. On the same 88-unit deck, Embedding Hybrid used 1,376 input tokens against 7,999 for Single prompt (83\% fewer), with equal coverage. \emph{Consequence:} groups contain adjacent slides only (at most 4). & FR-8 to FR-10 \\
+DD-7 & \code{all-MiniLM-L6-v2} via FastEmbed (ONNX, CPU) & \code{sentence-transformers} on PyTorch; hosted embedding API & Small (about 90 MB), no PyTorch dependency, offline after first download \cite{sbert,minilm}. \emph{Consequence:} English-centric model. & FR-9, FR-10, NFR-5 \\
+DD-8 & Provider lane: 5 providers, 2 attempts each, Retry-After honoured, disk cache & Single provider; a paid provider & Free tiers fail often. In run \code{122f6664} all providers failed (invalid keys, timeout, HTTP 503), and a second run started 34~s after it succeeded through the lane. \emph{Consequence:} unpinned runs may be served by different models, which is why DD-9 exists. & FR-21, NFR-9, NFR-17, CON-6 \\
+DD-9 & Pinned benchmark mode with a served-model check and no cache & Use router models such as \code{openrouter/free} & Routers silently substitute models, which makes comparisons irreproducible. \emph{Consequence:} benchmarks need an explicit model ID and fail rather than mix models. & FR-22, NFR-10 \\
+DD-10 & Two planners (LLM and deterministic) with automatic fallback & LLM planner only & A plan is always produced, and Local-only can run offline. \emph{Consequence:} the local plan is less fluent. & FR-15, FR-16, FR-11 \\
+DD-11 & Output a text slide plan, not a rendered deck & Generate \code{.pptx} directly & Rendering is a crowded, separate problem (Gamma, Copilot); the research value is in structure. \emph{Consequence:} users read a plan and cards, not finished slides. & CL-3, FR-27 \\
+DD-12 & One background worker thread for benchmarks, with state in \code{job.json} & Celery or RQ with Redis & No extra services, and serial runs avoid rate-limit bursts. \emph{Consequence:} a server restart marks running jobs \code{interrupted}. & FR-23 \\
+DD-13 & Reviewers use bearer-token links, without accounts & Reviewer accounts & Low friction for external experts; tokens are random and scoped to one study. \emph{Consequence:} a leaked link allows rating as that reviewer. & FR-25 \\
+DD-14 & Prompts kept in text files & Prompts as Python strings & Prompts can be tuned without code changes and reviewed in diffs. & NFR-15 \\
+\end{xltabular}
+}
+
+% =====================================================================
+\section{Requirements-to-Component Mapping}\label{sec:mapping}
+Every SRS requirement is allocated to the component that is primarily responsible for it (\textbf{P}) and to the components that support it (\textbf{s}).
+
+{\footnotesize
+\begin{longtable}{L{1.15cm}C{0.42cm}C{0.42cm}C{0.42cm}C{0.42cm}C{0.42cm}C{0.42cm}C{0.42cm}C{0.42cm}C{0.42cm}C{0.42cm}C{0.42cm}C{0.42cm}C{0.42cm}C{0.42cm}C{0.42cm}C{0.42cm}}
+\caption{Requirement allocation matrix (P = primary, s = supporting)}\label{tab:alloc}\\
+\headrow \hd{Req.} & \hd{1} & \hd{2} & \hd{3} & \hd{4} & \hd{5} & \hd{6} & \hd{7} & \hd{8} & \hd{9} & \hd{10} & \hd{11} & \hd{12} & \hd{13} & \hd{14} & \hd{15} & \hd{16} \\ \endfirsthead
+\headrow \hd{Req.} & \hd{1} & \hd{2} & \hd{3} & \hd{4} & \hd{5} & \hd{6} & \hd{7} & \hd{8} & \hd{9} & \hd{10} & \hd{11} & \hd{12} & \hd{13} & \hd{14} & \hd{15} & \hd{16} \\ \endhead
+FR-1  & s & P &   &   &   &   &   &   &   &   &   &   &   &   &   &   \\
+FR-2  &   &   &   &   & s & P &   &   &   &   &   &   &   &   &   &   \\
+FR-3  & s &   &   &   &   & P &   &   &   &   &   &   &   &   &   & s \\
+FR-4  &   &   &   &   &   & P &   &   &   &   &   &   &   &   &   &   \\
+FR-5  &   &   &   &   &   & P &   &   &   &   & s &   &   &   &   &   \\
+FR-6  &   &   &   &   & s &   & P &   &   &   &   & s &   &   & s &   \\
+FR-7  &   &   &   &   & s &   & P &   &   &   &   & s &   &   & s &   \\
+FR-8  &   &   &   &   & s &   & P &   &   &   &   & s &   &   & s &   \\
+FR-9  &   &   &   &   & s &   & P &   &   &   &   & s &   &   & s &   \\
+FR-10 &   &   &   &   & s &   & P &   &   &   &   & s &   &   & s &   \\
+FR-11 &   &   &   &   & s &   & P &   & s & s &   &   &   &   &   &   \\
+FR-12 &   &   &   &   &   &   &   & P &   &   &   &   &   &   &   &   \\
+FR-13 &   &   &   &   &   &   &   & P &   &   &   & s &   &   & s &   \\
+FR-14 & s &   &   &   &   &   &   &   &   &   & P &   &   &   &   &   \\
+FR-15 &   &   &   &   & s &   &   &   &   & P &   & s &   &   & s &   \\
+FR-16 &   &   &   &   &   &   &   &   &   & P &   & s &   &   &   &   \\
+FR-17 & P &   &   &   & s &   &   &   &   &   &   &   &   &   &   &   \\
+FR-18 &   & P &   &   &   &   &   &   &   &   &   &   & s &   &   & s \\
+FR-19 & s & P &   &   &   &   &   &   &   &   &   &   &   &   &   & s \\
+FR-20 &   & P &   &   &   &   &   &   &   &   &   & s &   &   &   &   \\
+FR-21 &   &   &   &   &   &   &   &   &   &   &   & P & s &   &   & s \\
+FR-22 &   &   &   & s &   &   &   &   &   &   &   & P &   & s &   &   \\
+FR-23 & s &   &   & P & s &   &   &   &   &   &   &   & s & s &   & s \\
+FR-24 &   &   &   & s &   &   &   &   &   & s &   &   &   & P &   &   \\
+FR-25 & s &   &   & P &   &   &   &   &   &   &   &   &   &   &   & s \\
+FR-26 & s & s & P & s &   &   &   &   &   &   &   &   &   &   &   & s \\
+FR-29 &   &   &   &   & P &   &   &   &   &   &   & s &   &   &   &   \\
+FR-31 &   &   &   &   &   &   &   &   & P &   &   &   &   &   & s &   \\
+\midrule
+NFR-1 &   & s &   &   &   &   &   &   &   &   &   & P &   &   &   &   \\
+NFR-2 &   & P &   & s &   &   &   &   &   &   &   &   &   &   &   &   \\
+NFR-4 &   &   & P &   &   &   &   &   &   &   &   &   &   &   &   &   \\
+NFR-5 & s &   &   &   &   & P & s &   &   &   &   &   &   &   &   &   \\
+NFR-7 &   &   &   &   & s &   &   & P &   & s &   &   &   &   &   &   \\
+NFR-9 &   &   &   &   &   &   &   &   &   &   &   & P &   &   &   &   \\
+NFR-10 &  &   &   &   &   &   &   &   &   &   &   & P &   & s &   &   \\
+NFR-11 &  &   &   &   & s &   &   &   &   &   &   & s & P &   &   &   \\
+NFR-15 &  &   &   &   & P &   & s &   &   &   &   &   &   &   & s &   \\
+\end{longtable}
+}
+\noindent Column numbers are component IDs C-1 to C-16 (Table~\ref{tab:components}). Planned requirements FR-27, FR-28 and FR-30 will be allocated to a new export component, to C-14, and to a new course-level orchestrator respectively.
+
+% =====================================================================
+\section{Detailed Design}
+
+\subsection{Data Model}\label{sec:data}
+Persistent data is split by purpose. Relational data that needs integrity and ownership (accounts, review studies) is stored in SQLite. Large, write-once documents (results, metrics, benchmarks) are stored as JSON files keyed by a random ID (DD-3).
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[node distance=10mm and 14mm]
+  \node[entity] (user) {\ent{users} \nodepart{second} \underline{id} INTEGER PK\\ email TEXT UNIQUE\\ pw\_hash TEXT (salt:scrypt)\\ name TEXT\\ created REAL};
+  \node[entity,right=18mm of user] (sess) {\ent{sessions} \nodepart{second} \underline{token} TEXT PK\\ user\_id INTEGER FK\\ expires REAL};
+  \node[entity,below=14mm of user] (study) {\ent{review\_studies} \nodepart{second} \underline{id} TEXT PK\\ owner INTEGER FK(users)\\ created TEXT\\ manifest TEXT (JSON)};
+  \node[entity,right=18mm of study] (inv) {\ent{review\_invites} \nodepart{second} \underline{token} TEXT PK\\ study\_id TEXT FK\\ label TEXT\\ sequence TEXT (JSON)\\ submitted INTEGER (0/1)};
+  \node[entity,below=10mm of inv] (rat) {\ent{review\_ratings} \nodepart{second} \underline{token, task} PK\\ rating TEXT (JSON)};
+  \draw[thick,deckblue] (user) -- node[lbl,above]{1 \quad\quad\quad *} (sess);
+  \draw[thick,deckblue] (user) -- node[lbl,left]{1\\[6mm]*} (study);
+  \draw[thick,deckblue] (study) -- node[lbl,above]{1 \quad\quad\quad *} (inv);
+  \draw[thick,deckblue] (inv) -- node[lbl,right]{1\\[3mm]*} (rat);
+  \node[font=\scriptsize\color{deckgrey},anchor=north west] at ($(user.north west)+(0,7mm)$) {\code{data/app.db}};
+  \node[font=\scriptsize\color{deckgrey},anchor=north west] at ($(study.north west)+(0,5mm)$) {\code{data/outputs/evaluation/reviews.sqlite3}};
+\end{tikzpicture}
+\caption{Entity-relationship diagram of the relational store}\label{fig:erd}
+\end{figure}
+
+{\footnotesize
+\begin{xltabular}{\textwidth}{L{3.6cm}L{4.2cm}Y}
+\caption{Document stores}\label{tab:docs}\\
+\headrow \hd{Document} & \hd{Location} & \hd{Content} \\ \endfirsthead
+\headrow \hd{Document} & \hd{Location} & \hd{Content} \\ \endhead
+Run result & \code{data/outputs/<run_id>.json} & The full \code{/api/run} response (Table~\ref{tab:dict}). \\
+History index & \code{<run_id>.meta.json} & \code{id}, \code{filename}, \code{transformed_at}. \\
+Run metrics & \code{<run_id>.metrics.json} & Outcome, error, stages, requests, tokens, cost, bottleneck. Written for failures too. \\
+Benchmark & \code{outputs/evaluation/<owner>/benchmarks/<id>/} & \code{job.json} (state), \code{source.json}, \code{results.json}, \code{results.csv}, \code{summary.csv}, one plan per run. \\
+Response cache & \code{data/cache/<sha256>.txt} & Raw model reply, keyed by a hash of the prompt and lane. Bypassed when pinned. \\
+\end{xltabular}
+}
+
+{\footnotesize
+\begin{xltabular}{\textwidth}{L{3.0cm}L{4.4cm}Y}
+\caption{Data dictionary of core in-memory structures}\label{tab:dict}\\
+\headrow \hd{Structure / field} & \hd{Type} & \hd{Meaning} \\ \endfirsthead
+\headrow \hd{Structure / field} & \hd{Type} & \hd{Meaning} \\ \endhead
+\textbf{Unit} & \codeb{{id, slide, title, text}} & One extracted content unit. \code{id} has the form \codeb{S{slide}.{n}}. \\
+\textbf{Visual} & \codeb{{id, slide, data_url, ocr_text}} & Original picture (base64 data URL) and its OCR text; shares the unit ID. \\
+\textbf{Pyramid node} & \codeb{{question, setup?, ids[], children[]}} & Recursive tree. \code{setup} appears only at the root. \\
+\textbf{Slide card} & \codeb{{topic, subtopic, title, content[]}} & Viewer card; \code{content} items hold \code{text} and \code{visual_ids}. \\
+\code{ids} / \code{missing} & list of unit IDs & All extracted IDs, and those that could not be placed. \\
+\code{details_missed} & list of strings & Formulas or terms absent from the plan. \\
+\code{plan_text} & string & Slide-by-slide plan (``Slide n: question'', content, ``Covers: IDs''). \\
+\code{meta.metrics} & object & \code{total_seconds}, \code{stages}, \code{request_count}, \code{failed_requests}, \code{cache_hits}, \code{input_tokens}, \code{output_tokens}, \code{cost_usd}, \code{bottleneck}, \code{planner}. \\
+\end{xltabular}
+}
+
+\subsection{Module Structure}
+\begin{figure}[H]
+\centering
+\resizebox{\textwidth}{!}{%
+\begin{tikzpicture}[node distance=8mm and 7mm]
+  \node[entity,text width=46mm] (rd) {\ent{run\_deck} \nodepart{second} APPROACHES: dict\\ run\_deck(path, approach, stats, planner)\\ run\_extracted(source, approach, stats)\\ build\_sections(units, approach, stats)\\ make\_slides(pyramid, units, visuals)};
+  \node[entity,left=of rd,text width=40mm] (ex) {\ent{extract} \nodepart{second} extract(path, with\_visuals, range)\\ formulas(units)\\ units\_text(units)};
+  \node[entity,right=of rd,text width=44mm] (hy) {\ent{hybrid} \nodepart{second} build\_pyramid / build\_embedding\_\\ \quad pyramid / build\_retrieval\_pyramid /\\ \quad build\_local\_pyramid(units, stats)\\ \_source\_slides(), \_group(), \_hydrate()};
+  \node[entity,above=of hy,text width=44mm] (sp) {\ent{single\_prompt, stepwise} \nodepart{second} build\_pyramid(units, stats)};
+  \node[entity,below=12mm of rd,text width=40mm] (ci) {\ent{check\_ids} \nodepart{second} clean(node, valid, seen, counts)\\ ensure\_all\_placed(tree, units, stats, tries)};
+  \node[entity,left=of ci,text width=36mm] (cu) {\ent{curiosity} \nodepart{second} opening(units)\\ question\_for(title, evidence)\\ focus\_questions(tree, units)};
+  \node[entity,right=of ci,text width=40mm] (pl) {\ent{slide\_plan} \nodepart{second} write\_plan(tree, units, stats, planner)\\ plan\_in\_code(tree, by\_id)};
+  \node[entity,below=10mm of ci,text width=58mm] (llm) {\ent{llm (gateway)} \nodepart{second} PROVIDERS, LANES, TRIES = 2\\ prompt(file, **parts), ask\_json(text, lane, stats, validate)\\ ask\_text(text, lane, stats), use\_pinned\_model(cfg)\\ PinnedModel, LLMError, PromptTooLarge, ModelMismatch};
+  \node[entity,left=of llm,text width=34mm] (me) {\ent{metrics} \nodepart{second} measure(stats, stage)\\ summarize(stats, seconds)\\ save\_metrics(dir, id, m)};
+  \node[entity,right=of llm,text width=30mm] (cd) {\ent{check\_details} \nodepart{second} find\_missed(units,\\ \quad terms, plan)};
+  \draw[arr] (rd) -- (ex); \draw[arr] (rd) -- (hy); \draw[arr] (rd.north east) -- (sp);
+  \draw[arr] (rd) -- (ci); \draw[arr] (rd) -- (cu); \draw[arr] (rd) -- (pl); \draw[arr] (rd.south east) -- (cd.north);
+  \draw[arr] (ci) -- (llm); \draw[arr] (pl) -- (llm); \draw[arr] (hy.south) -- (llm.north east);
+  \draw[arr] (llm) -- (me);
+\end{tikzpicture}}
+\caption{Pipeline module diagram (arrows show ``uses'')}\label{fig:modules}
+\end{figure}
+
+All six methods implement the same contract: \code{build_pyramid(units, stats) -> tree}. Adding a method means writing one function and registering it in \code{APPROACHES} (NFR-15).
+
+\subsection{Interaction Design: Transform a Deck (UC-1)}
+\begin{figure}[H]
+\centering
+\resizebox{\textwidth}{!}{%
+\begin{tikzpicture}[font=\footnotesize]
+  \foreach \x/\n/\lab in {0/b/Browser, 2.6/s/server.py, 5.2/r/run\_deck, 7.8/e/extract, 10.4/m/method, 13.0/g/llm gateway, 15.6/c/check\_ids, 18.2/p/slide\_plan, 20.8/f/storage}{
+    \node[box,minimum width=22mm] (\n) at (\x,0) {\lab};
+    \draw[lifeline] (\n.south) -- (\x,-15.2);
+  }
+  \seqmsg{0}{2.6}{-1.0}{POST /api/run (file, approach)}
+  \draw[ret] (2.6,-1.6) -- node[lbl,above]{400 if not .pptx} (0,-1.6);
+  \seqmsg{2.6}{5.2}{-2.3}{run\_deck(tmp path, approach, stats)}
+  \seqmsg{5.2}{7.8}{-3.0}{extract(with\_visuals)}
+  \seqret{7.8}{5.2}{-3.7}{units, terms, visuals, ocr\_error}
+  \seqmsg{5.2}{10.4}{-4.4}{build\_pyramid(units)}
+  \seqmsg{10.4}{13.0}{-5.1}{ask\_json(prompt, lane)}
+  \node[lbl,draw=deckgrey,align=left,anchor=west] at (13.2,-5.9) {cache hit? else try lane:\\provider 1..5, 2 tries each};
+  \seqret{13.0}{10.4}{-6.7}{JSON tree}
+  \seqret{10.4}{5.2}{-7.3}{pyramid}
+  \seqmsg{5.2}{15.6}{-8.0}{ensure\_all\_placed(tree, units, tries=3)}
+  \draw[msg] (15.6,-8.6) -- node[lbl,above]{fix.txt for missing IDs} (13.0,-8.6);
+  \seqret{15.6}{5.2}{-9.3}{clean tree, missing[]}
+  \draw[msg] (5.2,-9.9) -- ++(0.6,0) |- node[lbl,right,pos=0.25]{focus\_questions} (5.2,-10.4);
+  \seqmsg{5.2}{18.2}{-11.1}{write\_plan(tree, planner)}
+  \draw[msg] (18.2,-11.7) -- node[lbl,above]{plan.txt (LLM planner)} (13.0,-11.7);
+  \seqret{18.2}{5.2}{-12.4}{plan\_text (local fallback on error)}
+  \draw[msg] (5.2,-12.9) -- ++(0.6,0) |- node[lbl,right,pos=0.25]{make\_slides, find\_missed} (5.2,-13.4);
+  \seqret{5.2}{2.6}{-13.9}{result}
+  \seqmsg{2.6}{20.8}{-14.3}{save <id>.json, .meta.json, .metrics.json}
+  \seqret{2.6}{0}{-14.9}{200 result + run\_id}
+\end{tikzpicture}}
+\caption{Sequence diagram for transforming a deck (UC-1)}\label{fig:seq}
+\end{figure}
+\noindent Failures follow the same path: a \code{ValueError} becomes HTTP 400, an unknown method HTTP 501, and an \code{LLMError} HTTP 502. In every case the \code{finally} block still saves the metrics (FR-18).
+
+\subsection{LLM Gateway Behaviour}
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[node distance=6mm and 10mm,font=\footnotesize]
+  \node[box] (start) {ask\_json / ask\_text};
+  \node[box,diamond,aspect=2.2,inner sep=1pt,below=of start] (pin) {pinned?};
+  \node[box,diamond,aspect=2.2,inner sep=1pt,below=of pin] (hit) {cache hit?};
+  \node[box,right=18mm of hit] (ret) {return cached\\(cache\_hits + 1)};
+  \node[box,below=of hit] (next) {next provider in lane with a key\\(or the pinned provider)};
+  \node[box,below=of next] (call) {HTTP call};
+  \node[box,diamond,aspect=2.2,inner sep=1pt,below=of call] (ok) {valid reply?};
+  \node[box,right=18mm of ok] (save) {check served model;\\record tokens and cost;\\cache put (if unpinned)};
+  \node[box,diamond,aspect=2.2,inner sep=1pt,below=of ok] (tl) {tries left?\\($\le$ 2)};
+  \node[box,left=12mm of tl,text width=34mm] (wait) {429: wait Retry-After ($\le$ 120~s)\\5xx: wait 5~s\\transport or bad JSON: 2~s};
+  \node[box,diamond,aspect=2.2,inner sep=1pt,below=of tl] (pl) {providers left?};
+  \node[box,below=of pl] (err) {raise LLMError\\(HTTP 502, all reasons listed)};
+  \draw[arr] (start) -- (pin);
+  \draw[arr] (pin) -- node[lbl,left]{no} (hit);
+  \draw[arr] (pin.east) -| node[lbl,above,pos=0.25]{yes: skip cache} ($(next.north east)+(-4mm,0)$);
+  \draw[arr] (hit) -- node[lbl,above]{yes} (ret);
+  \draw[arr] (hit) -- node[lbl,left]{no} (next);
+  \draw[arr] (next) -- (call);
+  \draw[arr] (call) -- (ok);
+  \draw[arr] (ok) -- node[lbl,above]{yes} (save);
+  \draw[arr] (ok) -- node[lbl,left]{no} (tl);
+  \draw[arr] (tl) -- node[lbl,above]{yes} (wait);
+  \draw[arr] (wait) |- (call.west);
+  \draw[arr] (tl) -- node[lbl,left]{no} (pl);
+  \draw[arr] (pl.west) -- ++(-62mm,0) |- node[lbl,left,pos=0.25]{yes} (next.west);
+  \draw[arr] (pl) -- node[lbl,left]{no} (err);
+\end{tikzpicture}
+\caption{Activity diagram of the LLM gateway (FR-21, FR-22)}\label{fig:gateway}
+\end{figure}
+
+\subsection{Benchmark Job State Machine}
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[node distance=10mm and 16mm,font=\footnotesize]
+  \node[state] (q) {queued};
+  \node[state,right=of q] (r) {running};
+  \node[state,right=of r,yshift=8mm] (f) {finished};
+  \node[state,right=of r,yshift=-8mm] (x) {failed};
+  \node[state,below=12mm of r] (i) {interrupted};
+  \draw[arr] (q) -- node[lbl,above]{worker picks job} (r);
+  \draw[arr] (r) -- node[lbl,above,sloped]{all runs done} (f);
+  \draw[arr] (r) -- node[lbl,below,sloped]{read error / crash} (x);
+  \draw[darr] (r) -- node[lbl,right]{server stopped} (i);
+  \draw[darr] (q) |- node[lbl,below,pos=0.75]{server stopped} (i);
+\end{tikzpicture}
+\caption{States of a benchmark job (\texttt{job.json})}\label{fig:states}
+\end{figure}
+\noindent A run that fails inside a finished benchmark is recorded as a failed \emph{row}, not a failed job. This keeps blocked method and model combinations visible in comparisons.
+
+\subsection{Key Algorithms}
+
+\paragraph{A1. Extraction and ID assignment (C-6, FR-2 to FR-5).}
+\begin{lstlisting}
+for each slide n in range:
+    k = 0
+    for shape in flatten(slide.shapes):            # groups are recursed
+        if picture:   k += 1; OCR(image) -> text or placeholder; keep image as data URL
+        elif text:    collect non-empty paragraphs; bold run inside longer line -> term
+        elif table:   rows joined with " | "
+        if lines:     k += 1; unit S{n}.{k}
+    if k == 0:        unit S{n}.1 = "[No readable text on this slide ...]"   # FR-4
+\end{lstlisting}
+Cost is linear in the number of shapes, plus one OCR call per picture. OCR dominates: 11--14~s for an 88-unit deck.
+
+\paragraph{A2. Local grouping for the hybrid methods (C-7, FR-8, FR-9).}
+Slides are profiled as title plus up to 8 excerpts, with formula lines first. Consecutive slides $i-1,i$ join one group if the group has fewer than 4 slides and
+\[
+\text{Title Hybrid: } \frac{|T_{i-1}\cap T_i|}{|T_{i-1}\cup T_i|}\ge 0.18,
+\qquad
+\text{Embedding Hybrid: } \cos(v_{i-1},v_i)\ge 0.50,
+\]
+where $T$ is the set of non-stop-word terms and $v$ the normalised MiniLM vector. Retrieval Hybrid adds up to 3 passages per group, ranked by $0.7\cos + 0.3\,\text{lexical} + 0.12\,[\text{same group}]$. The LLM receives only group IDs and short descriptions. \code{_hydrate()} maps the group IDs back to unit IDs, so the model never handles unit IDs directly. Groups the model omits are appended to the tree unchanged.
+
+\paragraph{A3. Coverage validation (C-8, FR-12, FR-13).}
+\begin{lstlisting}
+valid = {all unit IDs}; seen = {}
+tree = clean(tree): keep first occurrence of each valid ID; count invalid and duplicate IDs
+repeat at most 3 times while some ID is missing:
+    ask model (fix.txt): map each missing ID -> an existing question
+    attach only IDs that are valid and still unseen
+    stop early if no progress
+return tree, missing = valid - seen          # residual misses are reported, never hidden
+\end{lstlisting}
+The plan writer adds a second guard: any unit not mentioned in an LLM plan is appended from the source (FR-15).
+
+% =====================================================================
+\section{Non-Functional Requirements in the Design}\label{sec:nfrdesign}
+{\footnotesize
+\begin{xltabular}{\textwidth}{L{1.15cm}Y L{1.6cm}L{2.3cm}}
+\caption{How each non-functional requirement is met by the design}\label{tab:nfrdesign}\\
+\headrow \hd{NFR} & \hd{Design mechanism} & \hd{Component} & \hd{Verification} \\ \endfirsthead
+\headrow \hd{NFR} & \hd{Design mechanism} & \hd{Component} & \hd{Verification} \\ \endhead
+NFR-1 & Keys are loaded from \code{.env} into the process environment only. \code{providers_status()} exposes booleans. Error messages contain provider status text, never keys. & C-12, C-2 & TC-19, TC-30 \\
+NFR-2 & Extension check; Pydantic validation of benchmark settings; 30 MB benchmark cap; run-ID regex plus resolved-path check against traversal. & C-2, C-4 & TC-01, TC-31 \\
+NFR-3 & Uvicorn default bind \code{127.0.0.1}; no \code{--host} in the launchers. & Launchers & Inspection \\
+NFR-4 & scrypt with a 16-byte salt; \code{hmac.compare_digest}; \code{token_urlsafe(32)}; HttpOnly, SameSite=Lax cookie; 14-day expiry; expired sessions purged on login. & C-3 & TC-27 \\
+NFR-5 & OCR and embeddings in-process (DD-5, DD-7). The Local-only path never imports a provider client. & C-6, C-7 & TC-11 \\
+NFR-6 & Upload saved in a \code{TemporaryDirectory}, deleted on exit; benchmark deck unlinked in \code{finally}. & C-2, C-4 & Inspection \\
+NFR-7, 8 & ID cleaning, bounded repair, append-missing in the plan, explicit \code{missing} list (A3). & C-8, C-10 & TC-05, TC-09, TC-12 \\
+NFR-9 & Provider lane, 2 tries each, typed waits, aggregated error (Figure~\ref{fig:gateway}). & C-12 & TC-20 \\
+NFR-10 & \code{use_pinned_model()} context: cache bypass, served-model and endpoint check, \code{ModelMismatch}. & C-12, C-14 & TC-21, TC-22 \\
+NFR-11 & \code{measure()} context manager per stage; per-request records; bottleneck = slowest stage, split into provider time, retry wait and local time. & C-13 & TC-17, TC-28 \\
+NFR-12, 13 & One OCR engine instance cached per process; hybrid methods shrink prompts (DD-6); stage timing identifies the bottleneck. & C-6, C-7, C-13 & TC-33 \\
+NFR-14 & Three-step Home page (file, method, Transform), saved history, readable errors. & C-1 & TC-34 \\
+NFR-15 & Method registry; prompt files; uniform method contract. & C-5, C-15 & Inspection \\
+NFR-16 & Pure-Python dependencies with wheels; \code{run.bat} and \code{run.sh} create the virtual environment. & Launchers & Ubuntu and Windows runs \\
+NFR-17 & Free-tier defaults; cost recorded when reported; DeepSeek price estimate in PKR. & C-12, C-14 & TC-29 \\
+NFR-18, 19 & Coverage and missed details shown on the Engineering page. Disclaimer and content-rights notice to be added to C-1 (D-05). & C-1 & Inspection \\
+\end{xltabular}
+}
+
+% =====================================================================
+\section{User Interface Design}
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[node distance=8mm and 14mm,font=\small]
+  \node[box] (h) {Home / Upload\\\scriptsize choose file + method};
+  \node[box,right=of h] (r) {Results\\\scriptsize cards, images, plan};
+  \node[box,right=of r] (e) {Engineering\\\scriptsize coverage, pyramid, metrics};
+  \node[box,below=of e] (ev) {Evaluation\\\scriptsize benchmarks, compare, review};
+  \node[box,below=of h] (l) {Sign in};
+  \node[box,below=of ev] (rv) {Reviewer view\\\scriptsize via private link};
+  \draw[arr] (h) -- node[lbl,above]{Transform} (r);
+  \draw[arr] (r) -- (e); \draw[arr] (e) -- (ev);
+  \draw[arr] (h.north) to[bend left=20] node[lbl,above]{Previous uploads} (r.north);
+  \draw[arr] (l) -- node[lbl,below]{signed in} (ev);
+  \draw[darr] (ev) -- node[lbl,right]{share link} (rv);
+\end{tikzpicture}
+\caption{Page navigation}\label{fig:nav}
+\end{figure}
+
+% Screenshots: put PNG files in a folder named screenshots/ with these names.
+\newcommand{\shot}[2]{%
+  \IfFileExists{screenshots/#1}{\includegraphics[width=\linewidth]{screenshots/#1}}%
+  {\fbox{\parbox[c][3.6cm][c]{0.9\linewidth}{\centering\color{deckgrey}\small Screenshot placeholder: upload \texttt{screenshots/#1}}}}%
+  \caption{#2}}
+\begin{figure}[H]
+\centering
+\begin{minipage}{0.48\textwidth}\centering\shot{home.png}{Home page with method selector}\label{fig:ui-home}\end{minipage}\hfill
+\begin{minipage}{0.48\textwidth}\centering\shot{results.png}{Results: study cards and slide plan}\label{fig:ui-results}\end{minipage}\\[4mm]
+\begin{minipage}{0.48\textwidth}\centering\shot{engineering.png}{Engineering: coverage ledger and metrics}\label{fig:ui-eng}\end{minipage}\hfill
+\begin{minipage}{0.48\textwidth}\centering\shot{compare.png}{Evaluation: side-by-side comparison}\label{fig:ui-compare}\end{minipage}
+\end{figure}
+
+% =====================================================================
+\section{Test Strategy and Traceability}\label{sec:test}
+
+\subsection{Strategy and Test Levels}
+\begin{xltabular}{\textwidth}{L{2.4cm}Y L{3.6cm}}
+\caption{Test levels}\label{tab:levels}\\
+\headrow \hd{Level} & \hd{Scope and technique} & \hd{Tools} \\ \endfirsthead
+\headrow \hd{Level} & \hd{Scope and technique} & \hd{Tools} \\ \endhead
+Unit & One component in isolation, with providers mocked: ID cleaning, repair, hydration, question normalisation, metrics, pinning. & \code{unittest}, \code{unittest.mock} \\
+Integration & API router with storage and the worker thread: benchmark lifecycle, CSV export, blind review, owner isolation, using generated \code{.pptx} files. & FastAPI \code{TestClient}, \code{python-pptx} \\
+System & The full pipeline through \code{/api/run} on real lecture decks with live providers. Evidence comes from the saved result and metrics files. & Browser and \code{curl}; \code{app.metrics} export \\
+Acceptance & The demonstration task (UC-1) performed by a student without help. & Observation checklist \\
+Security / inspection & Secret scan, code inspection of the security constraints, licence inventory. & \code{git grep}, review \\
+Performance & Stage timings recorded on every run, compared against the NFR-12 and NFR-13 targets. & C-13 metrics \\
+\end{xltabular}
+
+\noindent\textbf{Environment.} Ubuntu Linux, Python 3.14.4 virtual environment, commit \texttt{\BaselineCommit}. Command: \code{python -m unittest discover -s tests -v}.
+
+\noindent\textbf{Entry criteria.} Code merged to \code{main}; dependencies installed. \textbf{Exit criteria for Mid Defence.} All automated tests pass; every Must-have requirement has at least one planned test case; the core use case has passed a system test on a real deck.
+
+\noindent\textbf{General pass/fail rule.} A test case passes only if every expected result in its row holds. Any crash, unhandled exception, or silent loss of a unit is a fail. A test that cannot be run is reported as \emph{Not run}, never as a pass.
+
+\subsection{Test Case Specification and Results}
+Results are as of \DocDate. AT-n refers to the automated tests in Table~\ref{tab:auto}; SR-n to the system runs in Table~\ref{tab:sysruns}.
+{\scriptsize
+\begin{xltabular}{\textwidth}{L{0.95cm}L{1.05cm}L{1.35cm}Y Y L{1.05cm}L{1.05cm}}
+\caption{Test cases with pass/fail criteria and results}\label{tab:tc}\\
+\headrow \hd{TC} & \hd{Level} & \hd{Req.} & \hd{Input / procedure} & \hd{Pass criterion} & \hd{Result} & \hd{Evidence} \\ \endfirsthead
+\headrow \hd{TC} & \hd{Level} & \hd{Req.} & \hd{Input / procedure} & \hd{Pass criterion} & \hd{Result} & \hd{Evidence} \\ \endhead
+TC-01 & Integr. & FR-1, NFR-2 & POST \code{/api/run} with a \code{.pdf}, then a valid \code{.pptx}. & 400 with message; then 200. & \notrun & -- \\
+TC-02 & Integr. & FR-2 & Generated 2-slide deck through a benchmark; real decks. & IDs unique and ordered; every unit placed. & \pass & AT-09, SR-2 to SR-4 \\
+TC-03 & Unit & FR-3, FR-4 & Deck with an image-only slide; OCR forced to raise. & Visual kept; placeholder unit; \code{ocr_warning} set; no error. & \notrun & -- \\
+TC-04 & Unit & FR-5, FR-14 & Source with a formula line, local pipeline. & \code{formulas_preserved = 1}; \code{details_missed} empty. & \pass & AT-01; SR-2 to SR-4 \\
+TC-05 & System & FR-6, FR-15, NFR-7 & Single prompt on an 88-unit finance lecture. & Success; 88/88 placed; LLM planner used. & \pass & SR-2 \\
+TC-06 & System & FR-7 & Stepwise on the same deck. & Success; groups nested; full coverage. & \notrun & -- \\
+TC-07 & Unit & FR-8, FR-12 & Hybrid answer that omits a group and repeats a group ID. & Omitted group appended once; duplicate ignored. & \pass & AT-02 \\
+TC-08 & Unit & FR-8 & Hybrid answer with nested branches and a setup. & Leaves hydrate to \code{S6.1}, \code{S7.1}; setup kept. & \pass & AT-03 \\
+TC-09 & System & FR-9, NFR-7 & Embedding Hybrid on 88-unit and 23-unit decks. & Success; 100\% placed; 0 details missed. & \pass & SR-3, SR-4 \\
+TC-10 & System & FR-10 & Retrieval Hybrid on the same deck. & Success; evidence linked to slides; full coverage. & \notrun & -- \\
+TC-11 & Unit & FR-11, NFR-5 & Local-only on a sample source. & \code{request_count = 0}; coverage 1; planner local. & \pass & AT-01 \\
+TC-12 & Unit & FR-12, FR-13, NFR-8 & Tree with 1 invalid, 1 duplicate, 1 missing ID; mocked repair. & Counts \{invalid 1, duplicate 1, repaired 1\}; nothing missing; no duplicate. & \pass & AT-06 \\
+TC-13 & Unit & FR-31 & Root question that reveals the technique. & Replaced by a question that does not name the answer; IDs kept. & \pass & AT-05 \\
+TC-14 & Unit & FR-15, FR-31 & Local plan for the Floyd--Warshall source. & Plan starts with the puzzle and ``Think first:''; source text present. & \pass & AT-04 \\
+TC-15 & Unit & FR-16 & LLM planner with the provider mocked to raise \code{LLMError}. & Plan returned; \code{planner = local}; reason recorded. & \notrun & -- \\
+TC-16 & System & FR-17 & Open a saved result in the viewer. & Each placed unit on exactly one card; images render. & \notrun & \todo{demo check} \\
+TC-17 & System & FR-18, NFR-11 & One failed and three successful uploads. & \code{.metrics.json} for all 4, with error and failed stage for the failure; \code{.json} for the 3 successes. & \pass & SR-1 to SR-4 \\
+TC-18 & Integr. & FR-19 & GET history; reopen an ID; request a bad ID. & Newest first; identical result; 404. & \notrun & -- \\
+TC-19 & Integr. & FR-20, NFR-1 & GET \code{/api/health} with keys set. & Only booleans returned. & \notrun & Inspected \\
+TC-20 & System & FR-21, NFR-9 & Live run with misconfigured and overloaded providers. & Providers tried in lane order; aggregated error; a later run succeeds via fallback. & \pass & SR-1, SR-2 \\
+TC-21 & Unit & FR-22, NFR-10 & Pinned run; mocked reply from another model. & \code{ModelMismatch}; 0 cache hits; served model recorded. & \pass & AT-07 \\
+TC-22 & Integr. & FR-22 & Benchmark with \code{openrouter/free}. & 400 ``explicit model''. & \pass & AT-10 \\
+TC-23 & Integr. & FR-23 & Local benchmark on a generated deck; export. & State \code{finished}; 2 units placed; CSV 200. & \pass & AT-09 \\
+TC-24 & Integr. & FR-24 & Benchmark with planner A/B on. & Both planners recorded for one tree. & \notrun & -- \\
+TC-25 & Integr. & FR-25 & Two reviewers; save, submit, re-edit; read results. & No method label; 400 for incomplete rating; 409 after submit; results 409 until both submit, then 200; CSV contains \code{S1.1}. & \pass & AT-09 \\
+TC-26 & Integr. & FR-26 & Second user requests the first user's study and benchmark. & 404 for both. & \pass & AT-09 \\
+TC-27 & Unit & FR-26, NFR-4 & Register, log in with right and wrong password, expired session. & Hash not plaintext; wrong password rejected; expired token gives no user. & \notrun & D-02 \\
+TC-28 & Unit & NFR-11 & Stats with rate-limit waits. & Bottleneck component \code{retry_wait_seconds}; rate-limited count 1. & \pass & AT-08 \\
+TC-29 & Integr. & FR-23, NFR-17 & Saved benchmarks with and without usage data. & PKR estimates match the CSV; attempts without usage counted. & \pass & AT-11 \\
+TC-30 & Security & NFR-1 & Key-pattern scan of tracked files and \code{.env} history. & 0 matches. & \pass & SRS constraint validation \\
+TC-31 & Security & NFR-2 & \texttt{/api/history/..\%2F..} and an over-size upload. & 404; 400 or 413. & \notrun & D-04 \\
+TC-32 & System & FR-29 & \code{LLM_PROMPT_BYTE_BUDGET} set below the deck size. & Split at slide boundaries; all IDs kept. & \notrun & -- \\
+TC-33 & Perf. & NFR-12, 13 & Stage timings of SR-2 to SR-4. & Extraction $\le$ 20~s; LLM method $\le$ 300~s. & \pass & Table~\ref{tab:sysruns} \\
+TC-34 & Accept. & NFR-14 & 5 first-time students perform UC-1. & $\ge$ 80\% complete it without help, in $\le$ 3 actions. & \notrun & -- \\
+TC-35 & System & FR-27 & Export a plan. & Opens in the target format. & Planned & -- \\
+TC-36 & System & FR-28 & Score against a gold grouping. & ARI and AMI reported. & Planned & -- \\
+TC-37 & System & FR-30 & Regenerate with taught slides marked. & Marked slides unchanged. & Planned & -- \\
+\end{xltabular}
+}
+
+\subsection{Executed Automated Tests}
+{\footnotesize
+\begin{xltabular}{\textwidth}{L{0.9cm}Y L{1.8cm}L{1.0cm}}
+\caption{Automated suite run on \DocDate{} at commit \texttt{\BaselineCommit}: 11 run, 11 passed, 0.63~s}\label{tab:auto}\\
+\headrow \hd{AT} & \hd{Test (file :: method)} & \hd{Test cases} & \hd{Result} \\ \endfirsthead
+\headrow \hd{AT} & \hd{Test (file :: method)} & \hd{Test cases} & \hd{Result} \\ \endhead
+AT-01 & \code{test_pipeline_benchmark :: test_local_pipeline_and_quality_metrics} & TC-04, TC-11 & \pass \\
+AT-02 & \code{... :: test_hybrid_preserves_groups_the_model_omits_and_ignores_duplicate_group_ids} & TC-07 & \pass \\
+AT-03 & \code{... :: test_hybrid_hydrates_nested_branches_and_preserves_the_opening_setup} & TC-08 & \pass \\
+AT-04 & \code{... :: test_local_floyd_plan_starts_with_a_concrete_source_puzzle} & TC-14 & \pass \\
+AT-05 & \code{... :: test_an_opening_that_gives_away_the_technique_is_replaced} & TC-13 & \pass \\
+AT-06 & \code{... :: test_coverage_repair_cannot_duplicate_already_placed_ids} & TC-12 & \pass \\
+AT-07 & \code{... :: test_pinned_run_rejects_a_substituted_model_and_bypasses_cache} & TC-21 & \pass \\
+AT-08 & \code{... :: test_bottleneck_distinguishes_rate_limit_wait_from_request_time} & TC-28 & \pass \\
+AT-09 & \code{test_evaluation_api :: test_blind_ratings_unlock_only_after_every_reviewer_submits} & TC-02, 23, 25, 26 & \pass \\
+AT-10 & \code{... :: test_unpinned_route_is_rejected_for_model_benchmarks} & TC-22 & \pass \\
+AT-11 & \code{... :: test_deepseek_estimates_for_saved_benchmarks_match_csv} & TC-29 & \pass \\
+\end{xltabular}
+}
+
+\subsection{Executed System Runs on Real Lectures}
+These runs used real course decks through the normal upload route. No input was hard-coded. Values are copied from the saved \code{.metrics.json} and result files.
+{\footnotesize
+\begin{xltabular}{\textwidth}{L{0.8cm}L{2.6cm}L{1.6cm}L{1.2cm}L{1.3cm}L{1.6cm}Y}
+\caption{System runs, 16 December 2026}\label{tab:sysruns}\\
+\headrow \hd{SR} & \hd{Deck (units)} & \hd{Method} & \hd{Outcome} & \hd{Total time} & \hd{Coverage / missed details} & \hd{Notes} \\ \endfirsthead
+\headrow \hd{SR} & \hd{Deck (units)} & \hd{Method} & \hd{Outcome} & \hd{Total time} & \hd{Coverage / missed details} & \hd{Notes} \\ \endhead
+SR-1 & Finance: Raising Funds (88) & Single prompt & Failed & 201.3 s & -- & Run \code{122f6664}. 5 failed requests: two invalid keys, one quota (HTTP 402), one timeout, one HTTP 503. Metrics saved with failed stage \code{question_tree}. \\
+SR-2 & Finance: Raising Funds (88) & Single prompt & Success & 222.8 s & 88/88; 0 & Run \code{87b1553d}. Gemini; 4 requests (2 failed, absorbed by fallback); 7,999 in / 4,450 out tokens; extraction 11.6 s; question tree 150.7 s; LLM plan 60.5 s; 11 cards. \\
+SR-3 & Finance: Raising Funds (88) & Embedding Hybrid & Success & 172.4 s & 88/88; 0 & Run \code{ecc8b3e6}. 1,376 in / 1,042 out tokens; embedding 24.8 s (likely includes first model load); hierarchy 136.2 s; local plan; 22 cards. \\
+SR-4 & Political History (23) & Embedding Hybrid & Success & 30.2 s & 23/23; 0 & Run \code{f004494a}. 838 in / 414 out tokens; extraction 6.9 s; hierarchy 22.2 s; 5 cards. \\
+\end{xltabular}
+}
+\noindent In every LLM run the bottleneck was provider time in the question-tree stage (SR-2: 150.7 of 222.8 s). This makes the provider, not local code, the target for performance work.
+
+\subsection{Requirement-to-Test Coverage Matrix}
+{\footnotesize
+\begin{xltabular}{\textwidth}{L{1.15cm}L{0.6cm}L{2.4cm}L{1.6cm}Y}
+\caption{Coverage matrix}\label{tab:coverage}\\
+\headrow \hd{Req.} & \hd{Pri.} & \hd{Test cases} & \hd{Executed} & \hd{Verdict} \\ \endfirsthead
+\headrow \hd{Req.} & \hd{Pri.} & \hd{Test cases} & \hd{Executed} & \hd{Verdict} \\ \endhead
+FR-1 & M & TC-01 & No & Not yet verified \\
+FR-2 & M & TC-02 & Yes & \pass \\
+FR-3 & S & TC-03 & No & Not yet verified \\
+FR-4 & M & TC-03 & No & Not yet verified \\
+FR-5 & M & TC-04 & Yes & \pass \\
+FR-6 & M & TC-05 & Yes & \pass \\
+FR-7 & M & TC-06 & No & Not yet verified \\
+FR-8 & S & TC-07, TC-08 & Yes & \pass \\
+FR-9 & S & TC-09 & Yes & \pass \\
+FR-10 & S & TC-10 & No & Not yet verified \\
+FR-11 & M & TC-11 & Yes & \pass \\
+FR-12 & M & TC-07, TC-12 & Yes & \pass \\
+FR-13 & M & TC-12 & Yes & \pass \\
+FR-14 & M & TC-04 & Yes & \pass \\
+FR-15 & M & TC-05, TC-14 & Yes & \pass \\
+FR-16 & M & TC-15 & No & Not yet verified \\
+FR-17 & S & TC-16 & No & Not yet verified \\
+FR-18 & M & TC-17 & Yes & \pass \\
+FR-19 & S & TC-18 & No & Not yet verified \\
+FR-20 & S & TC-19 & No & Inspected only \\
+FR-21 & S & TC-20 & Yes & \pass \\
+FR-22 & M & TC-21, TC-22 & Yes & \pass \\
+FR-23 & M & TC-23, TC-29 & Yes & \pass \\
+FR-24 & S & TC-24 & No & Not yet verified \\
+FR-25 & M & TC-25 & Yes & \pass \\
+FR-26 & S & TC-26, TC-27 & Partly & \pass{} (TC-26); TC-27 open \\
+FR-27, 28, 30 & C & TC-35 to TC-37 & No & Planned \\
+FR-29 & S & TC-32 & No & Not yet verified \\
+FR-31 & M & TC-13, TC-14 & Yes & \pass \\
+NFR-1 & M & TC-19, TC-30 & Yes & \pass \\
+NFR-2 & M & TC-01, TC-31 & No & Gap D-04 \\
+NFR-4 & M & TC-27 & No & Inspected only \\
+NFR-5 & M & TC-11 & Yes & \pass{} (notice open, D-05) \\
+NFR-7, 8 & M & TC-05, TC-09, TC-12 & Yes & \pass \\
+NFR-9 & S & TC-20 & Yes & \pass \\
+NFR-10 & M & TC-21, TC-22 & Yes & \pass \\
+NFR-11 & M & TC-17, TC-28 & Yes & \pass \\
+NFR-12, 13 & S & TC-33 & Yes & \pass \\
+NFR-14 & S & TC-34 & No & Not yet verified \\
+\end{xltabular}
+}
+\noindent\textbf{Summary.} 17 of the 28 implemented functional requirements (61\%) have passed an executed test, including 13 of the 17 Must-haves (76\%). 21 of the 37 test cases have been executed, and all 21 passed. The remaining Must-have tests (TC-01, TC-03, TC-06, TC-15) are the first items in the plan for the final defence.
+
+\subsection{Defect Log}
+{\footnotesize
+\begin{xltabular}{\textwidth}{L{0.8cm}Y L{1.3cm}L{1.6cm}L{2.6cm}}
+\caption{Defects found and their status}\label{tab:defects}\\
+\headrow \hd{ID} & \hd{Description} & \hd{Severity} & \hd{Found} & \hd{Status / action} \\ \endfirsthead
+\headrow \hd{ID} & \hd{Description} & \hd{Severity} & \hd{Found} & \hd{Status / action} \\ \endhead
+D-01 & AT-09 reported benchmark state \code{interrupted} instead of \code{finished}. Suspected race between the poll loop and the \code{job.json} write. & Medium & 16 Dec, \texttt{b695055} & Not reproduced at \texttt{\BaselineCommit} (11/11 pass). Kept open for 5 repeated runs. \\
+D-02 & \code{tests/test_auth_and_storage.py} is empty, so account behaviour has no automated test. & Medium & 16 Dec, review & Open. Write TC-27. \\
+D-03 & Legacy \code{web/server.py} and \code{web/accounts.py} are unused, and are publicly downloadable through the static mount. No secrets inside. & Low & 16 Dec, review & Open. Delete both files. \\
+D-04 & \code{/api/run} has no upload size limit. & Medium & 16 Dec, inspection & Open. Cap at 30 MB as for benchmarks; add TC-31. \\
+D-05 & No in-app notice that LLM methods send deck text to third parties; no study-aid disclaimer. & Medium & 16 Dec, inspection & Open. Add a notice beside the method selector. \\
+D-06 & \code{evaluation/score_engagement.py} is empty. & Low & 16 Dec, review & Open. Implement with FR-28, or remove. \\
+D-07 & SR-1 failed: two provider keys invalid and one account out of credit. & Env. & 16 Dec, SR-1 & Closed. A second run started 34 s after it succeeded through fallback; keys to be refreshed. \\
+D-08 & \code{curiosity.opening()} has three opening questions written specifically for the APSP sample deck (Floyd--Warshall, Johnson, Dijkstra). Other decks use the generic path, so APSP demo results may look better than general behaviour. & Medium & 16 Dec, review & Open. Replace with a generic rule, or exclude the APSP deck from quality claims. \\
+\end{xltabular}
+}
+
+% =====================================================================
+\section{MVS and Technical Feasibility}\label{sec:mvs}
+
+\subsection{Core Use Case End to End}
+UC-1 runs end to end on real course material uploaded through the browser (Table~\ref{tab:sysruns}). Two unrelated lectures, finance (88 units) and political history (23 units), went through extraction with OCR, pyramid building, validation, planning and persistence. Every unit was placed and no formula or term was missed. The same deck was processed by two different methods, and the runs were compared on time and tokens. Local-only runs the whole chain with no network access (TC-11).
+
+\subsection{Riskiest Component}
+The riskiest component is \textbf{asking an LLM for a complete, valid hierarchy of a whole lecture}. The model may drop or invent content, return malformed output, or be unavailable. The design isolates this risk behind validation (C-8) and the gateway (C-12). It has been shown to work on real decks: SR-2 and SR-3 placed 88 of 88 units, and TC-07 and TC-12 show recovery from omitted, invented and duplicated IDs.
+
+\subsection{Technical Risk Register and Fallbacks}
+{\footnotesize
+\begin{xltabular}{\textwidth}{L{0.8cm}Y L{1.1cm}Y L{2.2cm}}
+\caption{Risks, mitigations and fallbacks}\label{tab:risks}\\
+\headrow \hd{ID} & \hd{Risk} & \hd{Level} & \hd{Mitigation and fallback} & \hd{Fallback tested?} \\ \endfirsthead
+\headrow \hd{ID} & \hd{Risk} & \hd{Level} & \hd{Mitigation and fallback} & \hd{Fallback tested?} \\ \endhead
+R-1 & Free provider outage, quota or invalid key. & High & Five-provider lane with retries. Fallback: Local-only needs no provider. & Yes: SR-1 to SR-2; TC-11 \\
+R-2 & LLM omits or invents units. & High & ID cleaning, 3 repair rounds, append-missing in the plan, \code{missing} reported. & Yes: TC-07, TC-12 \\
+R-3 & Malformed JSON from the model. & Medium & Parse and validate the shape; retry; next provider. & Partly: TC-07 \\
+R-4 & Long decks exceed context or rate limits. & Medium & Hybrid methods shrink prompts by about 83\% (SR-3 vs SR-2); opt-in byte-budget splitting. & Hybrid yes (SR-3); split no (TC-32) \\
+R-5 & Router substitutes models, making benchmarks invalid. & Medium & Pinned mode with served-model check. & Yes: TC-21, TC-22 \\
+R-6 & OCR fails or the model is missing. & Low & Image kept, warning shown, placeholder unit. & No (TC-03) \\
+R-7 & LLM planner fails after a good tree. & Medium & Automatic local planner. & No (TC-15) \\
+R-8 & Provider latency dominates run time (150 s for one call). & Medium & Bottleneck metrics; hybrid prompts; response cache for repeat runs. & Measured: SR-2 \\
+R-9 & Question style tuned to one demo deck (D-08). & Medium & Generic rule; evaluate on several decks with blind review. & Open \\
+\end{xltabular}
+}
+
+% =====================================================================
+\addcontentsline{toc}{section}{References}
+\input{references}
+
+% =====================================================================
+\appendix
+\section{Module Ownership and Contribution Evidence}
+Ownership follows the team plan (\texttt{docs/mid-defense-plan.md}). Contributions can be checked in the repository history (\texttt{git log}).
+
+\begin{tabularx}{\textwidth}{L{3.0cm}L{4.4cm}Y}
+\headrow \hd{Member} & \hd{Role} & \hd{Components owned} \\
+\MemberA & \RoleA & C-5 to C-13, C-15 \\
+\MemberB & \RoleB & C-1 to C-3, C-16 \\
+\MemberC & \RoleC & C-4, C-14; SRS and SDS \\
+\end{tabularx}
+
+{\footnotesize
+\begin{xltabular}{\textwidth}{L{2.4cm}L{1.6cm}L{1.9cm}Y}
+\caption{Commits on \texttt{main} by git author (to \texttt{\BaselineCommit})}\label{tab:owners}\\
+\headrow \hd{Git author} & \hd{Commit} & \hd{Date} & \hd{Content} \\ \endfirsthead
+\headrow \hd{Git author} & \hd{Commit} & \hd{Date} & \hd{Content} \\ \endhead
+\texttt{Saleh-12345} & \texttt{7ee083c} & 30 Nov 2026 & MVP: front end, back end, extraction and pipeline \\
+ & \texttt{38e45e7} & 12 Dec 2026 & Accounts, sign-in page, per-user storage \\
+ & \texttt{dca88ab} & 30 Nov 2026 & README \\
+ & \texttt{b695055} & 16 Dec 2026 & SRS draft (Markdown) \\
+\texttt{Omar Farooq} & \texttt{36b0795} & 14 Dec 2026 & Metrics tracking, Ubuntu compatibility, architecture spec \\
+ & \texttt{3b49a4f}, \texttt{6297370} & 14--16 Dec 2026 & Mid Defence team plans \\
+ & \texttt{d07061c} & 16 Dec 2026 & Alternative methods (hybrids, Local-only), curiosity normaliser, evaluation API, comparison UI, automated tests \\
+ & \texttt{5dcd3c3} & 16 Dec 2026 & Method selector on Home, cost estimate \\
+\end{xltabular}
+}
+\noindent\todo{Map each git author to a member name above, and add the third member's evidence (tasks, commits on other branches, or documents).}
+
+\section{Mapping to the Mid Defence Rubric}
+\begin{tabularx}{\textwidth}{L{5cm}Y}
+\headrow \hd{Rubric criterion} & \hd{Where it is addressed} \\
+2. Architecture and system design & Sections~\ref{sec:arch} to 6: architecture, components and interfaces, decisions against alternatives (Table~\ref{tab:decisions}), requirement allocation (Table~\ref{tab:alloc}), data model, sequence, activity and state diagrams, NFRs in the design (Table~\ref{tab:nfrdesign}). \\
+3. Test strategy and traceability & Section~\ref{sec:test}: levels, pass/fail criteria, test cases linked to requirement IDs, NFR tests, executed results, coverage matrix, defect log. \\
+4. MVS and feasibility & Section~\ref{sec:mvs}: end-to-end runs on real decks, riskiest component, risk register with tested fallbacks. \\
+6. Documentation quality & Same identifiers and glossary as the SRS, captioned and referenced figures, version history, cited sources. \\
+\end{tabularx}
+
+\end{document}

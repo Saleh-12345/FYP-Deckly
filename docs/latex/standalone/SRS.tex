@@ -1,0 +1,787 @@
+% =====================================================================
+%  Deckly -- Software Requirements Specification (SRS)
+%  Compile with pdfLaTeX on Overleaf. Main document: SRS.tex
+%  Edit names, IDs and dates in meta.tex.
+% =====================================================================
+\documentclass[11pt,a4paper]{article}
+% ---- begin preamble.tex ----
+% =====================================================================
+%  preamble.tex  --  shared formatting for SRS.tex and SDS.tex
+%  Compiler: pdfLaTeX (Overleaf default). No bibtex run is needed.
+% =====================================================================
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage[a4paper,margin=2.3cm,headheight=15pt]{geometry}
+\usepackage{microtype}
+\usepackage{setspace}
+\setstretch{1.12}
+\usepackage[table]{xcolor}
+\usepackage{graphicx}
+\usepackage{array,booktabs,tabularx,longtable,xltabular,multirow,makecell}
+\usepackage{enumitem}
+\usepackage{amsmath,amssymb}
+\usepackage{float}
+\usepackage{caption}
+\usepackage{fancyhdr}
+\usepackage{titlesec}
+\usepackage{lastpage}
+\usepackage{pdflscape}
+\usepackage{pifont}
+\usepackage{listings}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes.geometric,shapes.multipart,fit,calc,backgrounds}
+\usepackage[obeyspaces,spaces]{url}
+\usepackage[hidelinks,bookmarksnumbered]{hyperref}
+
+% ---------- colours ----------
+\definecolor{deckblue}{HTML}{1F3A5F}
+\definecolor{deckaccent}{HTML}{2E6DA4}
+\definecolor{decklight}{HTML}{E8EEF5}
+\definecolor{deckgrey}{HTML}{5F6B7A}
+\definecolor{okgreen}{HTML}{1E7B34}
+\definecolor{partamber}{HTML}{A66300}
+\definecolor{planred}{HTML}{9B1C1C}
+
+% ---------- headings ----------
+\titleformat{\section}{\Large\bfseries\color{deckblue}}{\thesection}{0.8em}{}
+\titleformat{\subsection}{\large\bfseries\color{deckblue}}{\thesubsection}{0.7em}{}
+\titleformat{\subsubsection}{\normalsize\bfseries\color{deckaccent}}{\thesubsubsection}{0.6em}{}
+\titlespacing*{\section}{0pt}{16pt}{8pt}
+\titlespacing*{\subsection}{0pt}{12pt}{6pt}
+\setcounter{secnumdepth}{3}
+\setcounter{tocdepth}{2}
+
+% ---------- captions, lists, tables ----------
+\captionsetup{font=small,labelfont={bf,color=deckblue},skip=6pt}
+\captionsetup[table]{position=top}
+\setlist{itemsep=2pt,topsep=4pt}
+\renewcommand{\arraystretch}{1.25}
+\newcolumntype{L}[1]{>{\raggedright\arraybackslash}p{#1}}
+\newcolumntype{C}[1]{>{\centering\arraybackslash}p{#1}}
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+\newcommand{\hd}[1]{\textbf{\color{white}#1}}
+\newcommand{\headrow}{\rowcolor{deckblue}}
+
+% ---------- inline helpers ----------
+\newcommand{\RepoLink}{\expandafter\url\expandafter{\RepoURL}}
+% \code breaks lines after _ . / (url package); \codeb is for text that contains braces
+\DeclareUrlCommand\code{\urlstyle{tt}}
+\newcommand{\codeb}[1]{\texttt{\detokenize{#1}}}
+\newcommand{\req}[1]{\textbf{#1}}
+\newcommand{\stImpT}{\textcolor{okgreen}{\textbf{Implemented \& tested}}}
+\newcommand{\stImp}{\textcolor{okgreen}{\textbf{Implemented}}}
+\newcommand{\stPart}{\textcolor{partamber}{\textbf{Partial}}}
+\newcommand{\stPlan}{\textcolor{planred}{\textbf{Planned}}}
+\newcommand{\pass}{\textcolor{okgreen}{\textbf{Pass}}}
+\newcommand{\fail}{\textcolor{planred}{\textbf{Fail}}}
+\newcommand{\notrun}{\textcolor{deckgrey}{\textbf{Not run}}}
+\newcommand{\cmark}{\textcolor{okgreen}{\ding{51}}}
+\newcommand{\pmark}{\textcolor{partamber}{$\circ$}}
+\newcommand{\todo}[1]{\textcolor{planred}{[#1]}}
+
+\lstset{basicstyle=\ttfamily\small,columns=fullflexible,keepspaces=true,
+        breaklines=true,frame=single,rulecolor=\color{deckgrey!50},
+        backgroundcolor=\color{decklight!60},xleftmargin=4pt,xrightmargin=4pt,
+        numbers=none,showstringspaces=false}
+
+% ---------- TikZ styles shared by all diagrams ----------
+\tikzset{
+  box/.style={draw=deckblue,thick,rounded corners=3pt,fill=decklight,align=center,
+              font=\small,minimum height=9mm,inner sep=4pt},
+  ext/.style={draw=deckgrey,thick,dashed,rounded corners=3pt,fill=white,align=center,
+              font=\small,minimum height=9mm,inner sep=4pt},
+  store/.style={draw=deckblue,thick,cylinder,shape border rotate=90,aspect=0.18,
+                fill=decklight,align=center,font=\small,minimum height=12mm,minimum width=20mm},
+  actor/.style={draw=deckblue,thick,fill=white,align=center,font=\small,
+                rounded corners=8pt,minimum height=8mm,inner sep=4pt},
+  usecase/.style={draw=deckblue,thick,ellipse,fill=decklight,align=center,
+                  font=\footnotesize,minimum height=8mm,inner sep=2pt},
+  arr/.style={-{Stealth[length=2.4mm]},thick,draw=deckblue},
+  darr/.style={-{Stealth[length=2.4mm]},thick,dashed,draw=deckgrey},
+  lbl/.style={font=\scriptsize,fill=white,inner sep=1.5pt,align=center},
+  group/.style={draw=deckaccent,thick,dashed,rounded corners=5pt,inner sep=7pt},
+  grouplabel/.style={font=\footnotesize\bfseries,text=deckaccent,anchor=north west},
+  lifeline/.style={draw=deckgrey,dashed},
+  msg/.style={-{Stealth[length=2mm]},draw=deckblue,thick},
+  ret/.style={-{Stealth[length=2mm]},draw=deckgrey,dashed},
+  entity/.style={draw=deckblue,thick,rectangle split,rectangle split parts=2,
+                 rectangle split part fill={deckblue,white},align=left,font=\footnotesize,
+                 inner sep=3pt,text width=40mm},
+  state/.style={draw=deckblue,thick,rounded corners=6pt,fill=decklight,font=\small,
+                minimum height=8mm,minimum width=22mm,align=center},
+}
+% sequence-diagram helpers: \seqmsg{from x}{to x}{y}{label}
+\newcommand{\seqmsg}[4]{\draw[msg] (#1,#3) -- node[lbl,above]{#4} (#2,#3);}
+\newcommand{\seqret}[4]{\draw[ret] (#1,#3) -- node[lbl,above]{#4} (#2,#3);}
+% white bold header for entity boxes
+\newcommand{\ent}[1]{\textcolor{white}{\textbf{#1}}}
+
+% ---------- page style ----------
+\newcommand{\SetupPageStyle}[2]{% #1 = short doc name, #2 = version
+  \pagestyle{fancy}\fancyhf{}
+  \fancyhead[L]{\small\color{deckgrey}\ProjectTitle{} \,|\, #1}
+  \fancyhead[R]{\small\color{deckgrey}Version #2}
+  \fancyfoot[L]{\small\color{deckgrey}\GroupID{} \,|\, \School, NUST}
+  \fancyfoot[R]{\small\color{deckgrey}Page \thepage{} of \pageref{LastPage}}
+  \renewcommand{\headrulewidth}{0.4pt}
+  \renewcommand{\footrulewidth}{0.4pt}
+}
+
+% ---------- title page ----------
+\newcommand{\MakeTitlePage}[3]{% #1 = document title, #2 = document code, #3 = version
+  \begin{titlepage}
+    \centering
+    \IfFileExists{\LogoFile}{\includegraphics[height=3.2cm]{\LogoFile}\par\vspace{0.6cm}}{\vspace*{1.2cm}}
+    {\large\textsc{\University}\par}
+    {\normalsize \School\par}
+    {\normalsize \Department\par}
+    \vspace{1.6cm}
+    {\color{deckblue}\rule{\linewidth}{1.2pt}\par}\vspace{0.5cm}
+    {\Huge\bfseries\color{deckblue} #1\par}\vspace{0.4cm}
+    {\LARGE\bfseries \ProjectTitle\par}\vspace{0.2cm}
+    {\large \ProjectSubtitle\par}
+    \vspace{0.4cm}{\color{deckblue}\rule{\linewidth}{1.2pt}\par}
+    \vspace{0.4cm}
+    {\normalsize Final Year Design Project (FYDP) \,--\, Mid Defence Submission\par}
+    \vspace{1.2cm}
+    \begin{tabular}{L{4.2cm}L{8.6cm}}
+      \toprule
+      \textbf{Document ID}   & #2 \\
+      \textbf{Version}       & #3 \\
+      \textbf{Date}          & \DocDate \\
+      \textbf{Group ID}      & \GroupID \\
+      \textbf{Team}          & \MemberA{} (\RegA) \newline \MemberB{} (\RegB) \newline \MemberC{} (\RegC) \\
+      \textbf{Supervisor}    & \Supervisor \\
+      \textbf{Co-supervisor} & \CoSupervisor \\
+      \textbf{Repository}    & \RepoLink \\
+      \textbf{Baseline code} & commit \texttt{\BaselineCommit}, branch \code{main} \\
+      \bottomrule
+    \end{tabular}
+    \vfill
+    {\small\color{deckgrey} Prepared for the SEECS FYDP Mid Defence Evaluation.}
+  \end{titlepage}
+}
+
+% ---- end preamble.tex ----
+% ---- begin meta.tex ----
+% =====================================================================
+%  meta.tex  --  PROJECT DETAILS (edit this file only)
+%  Both SRS.tex and SDS.tex read these values, so names, IDs and dates
+%  stay identical across the two documents.
+%  Anything in [square brackets] still needs to be filled in.
+% =====================================================================
+
+\newcommand{\ProjectTitle}{Deckly}
+\newcommand{\ProjectSubtitle}{Course Narrative Engine: Question-Led Restructuring of Lecture Slides}
+\newcommand{\ProjectLongTitle}{From Coverage to Curiosity: Applying the Pyramid Principle to Course and Lecture Structuring to Maximize Engagement}
+
+\newcommand{\GroupID}{[Group ID]}
+
+% Team members (name and registration number)
+\newcommand{\MemberA}{[Member 1 Name]}   \newcommand{\RegA}{[Reg. No.]}
+\newcommand{\MemberB}{[Member 2 Name]}   \newcommand{\RegB}{[Reg. No.]}
+\newcommand{\MemberC}{[Member 3 Name]}   \newcommand{\RegC}{[Reg. No.]}
+
+% Role owned by each member (from docs/mid-defense-plan.md). Swap if needed.
+\newcommand{\RoleA}{Pipeline and models}
+\newcommand{\RoleB}{Application, accounts and UI}
+\newcommand{\RoleC}{Evaluation, benchmarking and presentation}
+
+\newcommand{\Supervisor}{[Supervisor Name]}
+\newcommand{\CoSupervisor}{[Co-supervisor Name or N/A]}
+
+\newcommand{\Department}{Department of Computing}
+\newcommand{\School}{School of Electrical Engineering and Computer Science (SEECS)}
+\newcommand{\University}{National University of Sciences and Technology (NUST), Islamabad}
+
+\newcommand{\DocDate}{16 December 2026}
+\newcommand{\PDDate}{[Proposal Defence date]}
+\newcommand{\MDDate}{18 December 2026}
+
+\newcommand{\RepoURL}{https://github.com/Saleh-12345/FYP-Deckly}
+\newcommand{\BaselineCommit}{a273fa7}
+
+% Put your university logo in the project as logo.png (optional).
+% If the file is missing, the title page simply skips it.
+\newcommand{\LogoFile}{logo.png}
+
+% ---- end meta.tex ----
+
+\newcommand{\DocVersion}{1.0}
+\hypersetup{pdftitle={Deckly - Software Requirements Specification},pdfauthor={Deckly team}}
+
+\begin{document}
+
+\MakeTitlePage{Software Requirements Specification}{DECKLY-SRS-001}{\DocVersion}
+\SetupPageStyle{Software Requirements Specification}{\DocVersion}
+\pagenumbering{roman}
+
+% =====================================================================
+\section*{Document Control}
+\addcontentsline{toc}{section}{Document Control}
+
+\subsection*{Version History}
+\begin{tabularx}{\textwidth}{L{1.3cm}L{2.5cm}L{2.6cm}Y}
+\headrow \hd{Version} & \hd{Date} & \hd{Author} & \hd{Change summary} \\
+0.1 & \PDDate & Team & Proposal Defence baseline: problem statement, pyramid pipeline, course-level-first scope, Next.js + Supabase stack (\texttt{ARCHITECTURE.md}). \\
+0.9 & 16 Dec 2026 & Team & First SRS in Markdown (\texttt{docs/SRS.md}, commit \texttt{b695055}): 30 functional and 18 non-functional requirements, test mapping. \\
+1.0 & \DocDate & Team & Converted to the formal LaTeX SRS and re-verified against commit \texttt{\BaselineCommit}. Added stakeholder sources, MoSCoW priorities, measurable acceptance criteria, validation of constraints (security, privacy, legal, ethical), FR-31, and the change log since Proposal Defence (Section~\ref{sec:changelog}). Test results updated to 11 of 11 passing. \\
+\end{tabularx}
+
+\subsection*{Approval}
+\begin{tabularx}{\textwidth}{L{3.2cm}L{4.6cm}Y L{2.4cm}}
+\headrow \hd{Role} & \hd{Name} & \hd{Signature} & \hd{Date} \\
+Supervisor & \Supervisor & & \\
+Co-supervisor & \CoSupervisor & & \\
+Team member & \MemberA & & \\
+Team member & \MemberB & & \\
+Team member & \MemberC & & \\
+\end{tabularx}
+
+\subsection*{Related Documents}
+\begin{tabularx}{\textwidth}{L{3.6cm}Y}
+\headrow \hd{Document} & \hd{Relationship} \\
+DECKLY-SDS-001 & System Design Specification. Maps every requirement in this SRS to design components, and holds the test design, the requirement-to-test coverage matrix and the defect log. \\
+\texttt{ARCHITECTURE.md} & Proposal-stage design notes. The baseline for the change log in Section~\ref{sec:changelog}. \\
+\texttt{README.md} & Installation and operating instructions. \\
+\end{tabularx}
+
+\clearpage
+\tableofcontents
+\listoffigures
+\listoftables
+\clearpage
+\pagenumbering{arabic}
+
+% =====================================================================
+\section{Introduction}
+
+\subsection{Purpose}
+This Software Requirements Specification (SRS) defines what \ProjectTitle{} must do and the quality levels it must meet. \ProjectTitle{} is a web application that turns an existing lecture slide deck (\code{.pptx}) into a question-led study plan. The document follows the structure recommended by ISO/IEC/IEEE 29148 \cite{iso29148}. It is the requirements baseline for the Mid Defence and for the remaining FYDP work. It also separates what is implemented and tested in the Minimum Viable Solution (MVS) from what is partial or planned.
+
+\subsection{Intended Audience}
+\begin{itemize}
+  \item \textbf{Supervisor and evaluation panel:} to assess scope, requirement quality and progress.
+  \item \textbf{Project team:} as the agreed reference for implementation, testing and change control.
+  \item \textbf{Future maintainers:} to understand the system's obligations before changing it.
+\end{itemize}
+
+\subsection{Product Scope}
+\ProjectTitle{} restructures the content of a lecture, not its subject matter. It reads the slides a lecturer already uses and rebuilds that content as a \emph{question pyramid}, following Minto's Pyramid Principle \cite{minto}. A broad question sits at the top, narrower questions sit below it, and every original piece of content is attached to the question it answers. From that pyramid the system produces a slide-by-slide study plan and a set of study cards. It also proves, in code, that no source content was silently dropped.
+
+\begin{table}[H]
+\centering\small
+\caption{Scope of the current release}\label{tab:scope}
+\begin{tabularx}{\textwidth}{YY}
+\headrow \hd{In scope (Mid Defence MVS)} & \hd{Out of scope for this release} \\
+Lecture-level restructuring of one \code{.pptx} deck & Course-level restructuring across many lectures (FR-30) \\
+Text, table, grouped-shape and image extraction with local OCR & Rendering a finished \code{.pptx} or slide design (FR-27) \\
+Six pyramid-building methods, including one that makes no model calls & Authoring new subject content from outside sources \\
+Coverage and fidelity checks on every run & Grading students or certifying factual correctness \\
+Saved results, run metrics, benchmarks and blind expert review & Revision handling with ``already taught'' slides (FR-30) \\
+Local accounts with owner-scoped evaluation data & Hosted multi-tenant deployment \\
+\end{tabularx}
+\end{table}
+
+\subsection{Definitions, Acronyms and Abbreviations}
+These terms are used with the same meaning in this SRS, in the SDS and in the test documentation.
+\begin{xltabular}{\textwidth}{L{3.3cm}Y}
+\caption{Glossary}\label{tab:glossary}\\
+\headrow \hd{Term} & \hd{Definition} \\ \endfirsthead
+\headrow \hd{Term} & \hd{Definition} \\ \endhead
+Unit & One piece of extracted slide content: a text frame, a table, or a picture. Identified by \codeb{S{slide}.{n}}, for example \code{S4.2} is the second unit on slide 4. \\
+Question pyramid & A tree of questions. The root is the lecture's overarching question, and each child is a narrower question. Units are attached to the node that answers them. \\
+Setup & An optional ``think first'' prompt at the root that asks the learner to predict or decide something before reading. \\
+Method & One algorithm for building the pyramid: Single prompt, Stepwise, Title Hybrid, Embedding Hybrid, Retrieval Hybrid or Local-only. \\
+Planner & The step that turns a pyramid into a slide-by-slide text plan. It can be \emph{LLM} or \emph{local} (deterministic code). \\
+Slide plan & The committed output: a slide-by-slide text specification of the restructured lecture. It is not a rendered deck. \\
+Study cards & The browser view of the result: content grouped under topic and subtopic questions, with original images. \\
+Coverage & The fraction of extracted unit IDs placed in the pyramid: $(|\text{ids}| - |\text{missing}|)/|\text{ids}|$. \\
+Detail fidelity & Whether each detected formula and bold defined term appears in the plan. Misses are listed in \code{details_missed}. \\
+Lane & An ordered list of LLM providers tried for one kind of request. \\
+Pinned run & A benchmark run locked to one provider, model and endpoint. It bypasses the response cache. \\
+Blind review & An expert rating of plans in which the rater does not see which method produced each plan. \\
+MECE & Mutually Exclusive, Collectively Exhaustive \cite{minto}. \\
+MVS & Minimum Viable Solution shown at Mid Defence. \\
+LLM & Large Language Model. \\
+OCR & Optical Character Recognition. \\
+ARI / AMI & Adjusted Rand Index \cite{ari} and Adjusted Mutual Information \cite{ami}, measures of agreement between two groupings. \\
+MoSCoW & Must / Should / Could / Won't priority scheme \cite{moscow}. \\
+\end{xltabular}
+
+\subsection{Document Conventions}
+\begin{itemize}
+  \item \textbf{Identifiers.} \req{FR-n} functional requirement, \req{NFR-n} non-functional requirement, \req{UC-n} use case, \req{SH-n} stakeholder, \req{E-n} elicitation source, \req{CON-n} design constraint, \req{CL-n} change since Proposal Defence. The SDS adds \req{C-n} components, \req{DD-n} design decisions, \req{TC-n} test cases and \req{D-n} defects. Identifiers are never reused. A removed requirement keeps its number and is marked \emph{withdrawn}.
+  \item \textbf{Priority} uses MoSCoW \cite{moscow}. \textbf{M} = Must (required for the MVS), \textbf{S} = Should (important, not on the critical path), \textbf{C} = Could (desirable if time allows).
+  \item \textbf{Status} is assessed against commit \texttt{\BaselineCommit}. \stImpT{} means code exists and at least one executed test passes. \stImp{} means code exists but there is no executed test yet. \stPart{} means some of the requirement is met. \stPlan{} means not implemented.
+  \item ``Shall'' marks a binding requirement. ``Should'' in prose is advisory only.
+\end{itemize}
+
+% =====================================================================
+\section{Overall Description}
+
+\subsection{Problem Statement}
+Students use lecture slides as their main study material for a four-to-five-month course, and report two kinds of friction:
+\begin{enumerate}
+  \item \textbf{Disconnect.} Slides are usually organised as a checklist of topics, often to satisfy accreditation topic lists. A run of seemingly unrelated topics forces repeated context switching, which raises cognitive load \cite{sweller}. It also asks for obligation rather than curiosity. Curiosity is triggered by a visible gap in knowledge \cite{loewenstein}.
+  \item \textbf{Inconsistency.} Lecturers assemble slides from several sources under time pressure, so framing and terminology vary within a course.
+\end{enumerate}
+Students then turn to videos, general-purpose chatbots or textbooks, none of which is guaranteed to match the course. \ProjectTitle{} keeps the lecture's own content and changes its \emph{structure}: content is reorganised into a question-led narrative. Because LLMs may omit or invent content \cite{hallucination} and use long inputs unevenly \cite{lostmiddle}, completeness is checked by code rather than trusted to the model.
+
+\subsection{Product Perspective}
+\ProjectTitle{} is a new, self-contained system that runs on the user's machine. It depends on optional external LLM services. Figure~\ref{fig:context} shows its context.
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[node distance=12mm and 18mm]
+  \node[box,minimum width=46mm,minimum height=22mm,font=\normalsize\bfseries] (sys) {\ProjectTitle{}\\[-1pt]{\footnotesize\normalfont local web application}};
+  \node[actor,left=26mm of sys,yshift=12mm] (stu) {Student /\\Lecturer};
+  \node[actor,left=26mm of sys,yshift=-12mm] (res) {Researcher\\(benchmark owner)};
+  \node[actor,right=26mm of sys,yshift=12mm] (rev) {Blind\\reviewer};
+  \node[ext,right=26mm of sys,yshift=-12mm] (llm) {External LLM providers\\{\scriptsize OpenRouter, Gemini, Groq,}\\{\scriptsize Mistral, OpenCode}};
+  \node[store,below=14mm of sys,xshift=-24mm] (fs) {Local files\\{\scriptsize JSON results}};
+  \node[store,below=14mm of sys,xshift=24mm] (db) {SQLite\\{\scriptsize users, reviews}};
+  \draw[{Stealth[length=2.4mm]}-{Stealth[length=2.4mm]},thick,draw=deckblue] (stu) -- node[lbl,above,sloped]{.pptx, method / plan} (sys);
+  \draw[{Stealth[length=2.4mm]}-{Stealth[length=2.4mm]},thick,draw=deckblue] (res) -- node[lbl,below,sloped]{benchmarks, reviews} (sys);
+  \draw[{Stealth[length=2.4mm]}-{Stealth[length=2.4mm]},thick,draw=deckblue] (rev) -- node[lbl,above,sloped]{ratings} (sys);
+  \draw[arr] (sys) -- node[lbl,below,sloped]{prompts (HTTPS)} (llm);
+  \draw[{Stealth[length=2.4mm]}-{Stealth[length=2.4mm]},thick,draw=deckblue] ($(sys.south)+(-10mm,0)$) -- (fs);
+  \draw[{Stealth[length=2.4mm]}-{Stealth[length=2.4mm]},thick,draw=deckblue] ($(sys.south)+(10mm,0)$) -- (db);
+\end{tikzpicture}
+\caption{System context diagram}\label{fig:context}
+\end{figure}
+
+\subsection{Product Functions}
+\begin{enumerate}[label=PF-\arabic*]
+  \item Upload a lecture deck and choose a restructuring method.
+  \item Extract text, tables and images, with local OCR for text inside images.
+  \item Build a curiosity-led question pyramid using one of six methods.
+  \item Check that every unit is placed and every formula or defined term is kept.
+  \item Produce a slide-by-slide study plan and browsable study cards.
+  \item Save, list and reopen results, with full run metrics.
+  \item Benchmark methods under pinned models and collect blind expert ratings.
+  \item Manage accounts so evaluation data stays private to its owner.
+\end{enumerate}
+
+\subsection{Stakeholders and User Classes}
+\begin{xltabular}{\textwidth}{L{1.1cm}L{2.7cm}Y L{3.3cm}}
+\caption{Stakeholders and user classes}\label{tab:stakeholders}\\
+\headrow \hd{ID} & \hd{Stakeholder} & \hd{Needs and characteristics} & \hd{Interaction} \\ \endfirsthead
+\headrow \hd{ID} & \hd{Stakeholder} & \hd{Needs and characteristics} & \hd{Interaction} \\ \endhead
+SH-1 & Student & Primary user. Wants a connected, question-led path through a lecture without losing any content. Basic computer skills, no technical configuration. & Upload, read plan and cards, reopen results. \\
+SH-2 & Lecturer & Wants consistent framing across their own slides and confidence that nothing required was dropped. & Same as SH-1. Future course-level use. \\
+SH-3 & Supervisor and panel & Need evidence that the method works and that claims are measured. & Review results, metrics and documents. \\
+SH-4 & Researcher (team) & Compares methods fairly: same input, pinned model, recorded cost and timing. & Benchmarks, comparisons, exports. \\
+SH-5 & Blind reviewer & Domain expert who rates plans without knowing the method. Needs only a private link. & Rating pages. \\
+SH-6 & Operator & Installs and runs the system and manages API keys. & \code{.env}, launcher scripts. \\
+SH-7 & LLM provider & External service bound by its terms of use and rate limits. & HTTPS API. \\
+\end{xltabular}
+
+\subsection{Requirements Elicitation and Derivation}\label{sec:elicitation}
+Every requirement in Section~\ref{sec:fr} names its stakeholder (SH-n) and the elicitation source (E-n) it came from.
+\begin{xltabular}{\textwidth}{L{1.0cm}L{4.0cm}Y}
+\caption{Elicitation sources}\label{tab:elicitation}\\
+\headrow \hd{ID} & \hd{Source} & \hd{What it contributed} \\ \endfirsthead
+\headrow \hd{ID} & \hd{Source} & \hd{What it contributed} \\ \endhead
+E-1 & Problem analysis and Proposal Defence (\PDDate) & Student friction (disconnect, inconsistency), the question-pyramid solution, and the decision to restructure rather than author content. \\
+E-2 & Team design review (\texttt{ARCHITECTURE.md}) & Constraint enforcement in code rather than in prompts, ``never silently drop content'', free-tier models with fallback, and the separation of plan generation from slide rendering. \\
+E-3 & Supervisor meetings \todo{add dates} & \todo{Summarise the supervisor's feedback, e.g. the request for a measured comparison of methods and for evidence on a real lecture.} \\
+E-4 & Prototype runs on real lectures (16 Dec 2026) & Two real course decks (88 and 23 units). These showed provider outages and invalid keys (FR-21, NFR-9), long provider-bound run times (NFR-11, NFR-13), and the need for an offline method (FR-11). \\
+E-5 & Student and lecturer input \todo{survey or interviews: date, number of participants} & \todo{If conducted, summarise the findings and add E-5 to the source column of the requirements it supports. If not conducted, delete this row and keep it as open issue OI-4.} \\
+\end{xltabular}
+
+\subsection{Operating Environment}
+\begin{itemize}
+  \item \textbf{Server:} Python 3.10 or later on Windows, macOS or Linux (tested on Ubuntu Linux). FastAPI on Uvicorn, listening on \code{127.0.0.1:8000}.
+  \item \textbf{Client:} a current desktop browser (Chrome, Firefox or Edge) with JavaScript enabled.
+  \item \textbf{Local models:} RapidOCR on ONNX Runtime for OCR. \code{all-MiniLM-L6-v2} through FastEmbed for embeddings, downloaded once (about 90 MB) and cached.
+  \item \textbf{Network:} needed only for LLM-based methods and the first embedding-model download. Local-only runs fully offline.
+\end{itemize}
+
+\subsection{Design and Implementation Constraints}
+\begin{xltabular}{\textwidth}{L{1.3cm}Y L{4.2cm}}
+\caption{Constraints}\label{tab:constraints}\\
+\headrow \hd{ID} & \hd{Constraint} & \hd{Reason} \\ \endfirsthead
+\headrow \hd{ID} & \hd{Constraint} & \hd{Reason} \\ \endhead
+CON-1 & Input format is Microsoft PowerPoint Open XML (\code{.pptx}) only. & The format used by the target lecturers; parseable with \code{python-pptx}. \\
+CON-2 & No paid model usage is required to run the MVS. Free-tier providers are the default. & Student project budget (E-2). \\
+CON-3 & Provider API keys are held server-side only. & Security (NFR-1). \\
+CON-4 & Completeness and duplicate rules are enforced by code, not by prompt wording. & LLM instruction following is unreliable \cite{hallucination} (E-2). \\
+CON-5 & The system must run on a student laptop without a database server or a GPU. & Deployment by students and lecturers (SH-6). \\
+CON-6 & Free provider limits and model names change without notice. & Requires fallback and configurable model IDs (FR-21). \\
+\end{xltabular}
+
+\subsection{Assumptions and Dependencies}
+\begin{itemize}
+  \item \textbf{A-1.} Uploaded decks are lecture slides that the user is entitled to use (see NFR-19).
+  \item \textbf{A-2.} Most lecture meaning is in text, tables and images. Speaker notes, animations and embedded video are not extracted.
+  \item \textbf{A-3.} At least one provider key is configured for LLM-based methods. Local-only has no such dependency.
+  \item \textbf{A-4.} External dependencies: \code{python-pptx} \cite{pptx}, RapidOCR \cite{rapidocr}, FastEmbed \cite{fastembed}, FastAPI \cite{fastapi}, SQLite \cite{sqlite}, and the provider APIs \cite{openrouter,gemini}.
+\end{itemize}
+
+% =====================================================================
+\section{External Interface Requirements}
+
+\subsection{User Interfaces}
+\begin{xltabular}{\textwidth}{L{3.3cm}L{3.2cm}Y}
+\caption{User interface pages}\label{tab:ui}\\
+\headrow \hd{Page} & \hd{File} & \hd{Purpose} \\ \endfirsthead
+\headrow \hd{Page} & \hd{File} & \hd{Purpose} \\ \endhead
+Home / Upload & \code{web/index.html} & Drag-and-drop upload, method selector, Transform button, previous uploads. \\
+Results & \code{web/result.html} & Study cards by topic and subtopic, original images, generated slide plan. \\
+Engineering & \code{web/Engineering.html} & Coverage ledger, missed details, question pyramid, provider and timing metrics, benchmarks, comparisons and blind-review set-up. \\
+Sign in & \code{web/login.html} & Register and sign in. \\
+Reviewer view & served by \code{web/evaluation.js} & Randomised, unlabelled plans with their source slides and rating form. \\
+\end{xltabular}
+The interface shall use the same layout, labels and buttons on every page. Error messages shall state what went wrong and how to retry.
+
+\subsection{Software Interfaces}
+\begin{itemize}
+  \item \textbf{LLM providers} over HTTPS: OpenRouter, Google Gemini, Groq, Mistral and OpenCode. JSON chat-completion APIs, keys read from \code{.env}.
+  \item \textbf{Libraries:} \code{python-pptx} for reading decks, RapidOCR and ONNX Runtime for OCR, FastEmbed with MiniLM for embeddings \cite{sbert,minilm}, \code{httpx} for HTTP.
+  \item \textbf{Storage:} SQLite files \code{data/app.db} and \code{data/outputs/evaluation/reviews.sqlite3}, and JSON files under \code{data/outputs/}.
+\end{itemize}
+
+\subsection{Communication Interfaces (REST API)}
+All endpoints use JSON over HTTP on the loopback interface. Interactive documentation is served at \code{/docs}.
+\begin{xltabular}{\textwidth}{L{6.4cm}L{1.6cm}Y}
+\caption{REST endpoints}\label{tab:api}\\
+\headrow \hd{Endpoint} & \hd{Method} & \hd{Purpose} \\ \endfirsthead
+\headrow \hd{Endpoint} & \hd{Method} & \hd{Purpose} \\ \endhead
+\code{/api/auth/register}, \code{/login}, \code{/logout}, \code{/me} & POST/GET & Accounts and cookie sessions \\
+\code{/api/health} & GET & Which providers have a key (true/false only) \\
+\code{/api/run} & POST & Upload a \code{.pptx} with an \code{approach} and return the result \\
+\code{/api/history}, \codeb{/api/history/{run_id}} & GET & List and reopen saved results \\
+\code{/api/metrics} & GET & Saved run and request metrics, including failures \\
+\code{/api/evaluation/config} & GET & Available providers, methods and sample deck \\
+\code{/api/evaluation/benchmarks} & POST/GET & Start (HTTP 202) or list benchmarks \\
+\codeb{/api/evaluation/benchmarks/{id}} (and \code{/results.csv}, \codeb{/plan/{run_id}}) & GET & Read, export or open one benchmark result \\
+\code{/api/evaluation/reviews} (and \codeb{/{id}}, \code{/results}, \code{/results.csv}) & POST/GET & Create and monitor blind-review studies \\
+\code{/api/evaluation/reviewer}, \codeb{/reviewer/tasks/{task_id}}, \code{/reviewer/submit} & GET/PUT/POST & Reviewer tasks, using a bearer token from the private link \\
+\end{xltabular}
+
+\subsection{Data Interfaces}
+A successful \code{/api/run} response shall contain: \code{ids}, \code{missing}, \code{details_missed}, \code{pyramid}, \code{plan_text}, \code{slides}, \code{visuals}, \code{ocr_warning}, \code{meta} (with \code{metrics}), \code{run_id}, \code{source_name} and \code{transformed_at}. The SDS (Section~5) defines each field.
+
+% =====================================================================
+\section{Functional Requirements}\label{sec:fr}
+Each requirement lists its priority (Pri.), stakeholder and elicitation source (Source), a measurable acceptance criterion, and its status at commit \texttt{\BaselineCommit}. Test cases verifying each requirement are traced in Section~\ref{sec:verification} and in the SDS.
+
+{\footnotesize
+\begin{xltabular}{\textwidth}{L{1.0cm}Y C{0.6cm}L{1.35cm}Y L{1.6cm}}
+\caption{Functional requirements}\label{tab:fr}\\
+\headrow \hd{ID} & \hd{Requirement (the system shall \ldots)} & \hd{Pri.} & \hd{Source} & \hd{Acceptance criterion} & \hd{Status} \\ \endfirsthead
+\headrow \hd{ID} & \hd{Requirement (the system shall \ldots)} & \hd{Pri.} & \hd{Source} & \hd{Acceptance criterion} & \hd{Status} \\ \endhead
+\multicolumn{6}{l}{\cellcolor{decklight}\textbf{A. Deck ingestion and extraction}} \\
+FR-1 & accept exactly one \code{.pptx} per request and reject any other file type with HTTP 400 and a readable message. & M & SH-1, SH-2; E-1 & A \code{.pdf} upload returns 400 ``Only .pptx files are supported''. A valid deck returns 200. & \stImp \\
+FR-2 & extract text frames, table rows and grouped shapes from every slide and give each unit a stable ID \codeb{S{slide}.{n}}. & M & SH-1; E-2 & IDs are unique, in slide order, and identical across repeated extractions of the same file. & \stImpT \\
+FR-3 & keep every embedded picture in the result and attempt local OCR on it. An OCR failure shall not remove the picture. & S & SH-1; E-2, E-4 & Each picture appears in \code{visuals}. An OCR error sets \code{ocr_warning} and the run still succeeds. & \stImp \\
+FR-4 & never silently omit a slide. A slide with no readable content shall produce a placeholder unit. & M & SH-2; E-2 & An image-only slide without OCR text yields unit \codeb{S{n}.1} with placeholder text. & \stImp \\
+FR-5 & detect formula-like lines and bold defined terms for fidelity checking. & M & SH-1, SH-2; E-2 & A seeded formula and a bold term are detected and checked (see FR-14). & \stImpT \\
+\multicolumn{6}{l}{\cellcolor{decklight}\textbf{B. Question-pyramid methods}} \\
+FR-6 & provide \emph{Single prompt}: one LLM call that turns all units into a pyramid. This is the comparison baseline. & M & SH-4; E-2 & On a real deck the run succeeds and every node references only supplied IDs. & \stImpT \\
+FR-7 & provide \emph{Stepwise}: the model first groups units, then a second call builds the layer above the groups. & M & SH-4; E-2 & Returns a pyramid with groups nested under parent questions. Groups the model forgets are kept. & \stImp \\
+FR-8 & provide \emph{Title Hybrid}: group consecutive slides in code (shared slide-title and term overlap $\ge 0.18$, at most 4 slides per group) and ask the model only to arrange the groups. & S & SH-4; E-2 & Every source ID is restored to its group. Omitted and duplicated group IDs are handled. & \stImpT \\
+FR-9 & provide \emph{Embedding Hybrid}: as FR-8, but group by local MiniLM cosine similarity ($\ge 0.50$). & S & SH-4; E-2 & A real deck completes with full coverage. & \stImpT \\
+FR-10 & provide \emph{Retrieval Hybrid}: add selected exact-term and semantic evidence from the deck to the hierarchy prompt. & S & SH-4; E-2 & Evidence passages stay linked to their source IDs. & \stImp \\
+FR-11 & provide \emph{Local-only}: build the pyramid and plan with zero generative-model calls. & M & SH-3, SH-6; E-4 & \code{request_count = 0}, coverage = 1, and no provider key needed. & \stImpT \\
+FR-31 & phrase every node as a question, and replace a generic or answer-revealing root question with a puzzle grounded in the source. & M & SH-1; E-1 & An opening that names the technique is replaced. The plan starts with a ``Think first'' prompt. & \stImpT \\
+\multicolumn{6}{l}{\cellcolor{decklight}\textbf{C. Validation and fidelity}} \\
+FR-12 & remove unknown (invented) and duplicate unit IDs from model output, keeping the first occurrence. & M & SH-2; E-2 & In a seeded tree with 1 invalid and 1 duplicate ID, both are removed and counted. & \stImpT \\
+FR-13 & re-ask the model to place missing IDs up to 3 times, and report any still missing in \code{missing}. & M & SH-2; E-2 & A seeded missing ID is placed exactly once and never duplicated. & \stImpT \\
+FR-14 & check that each detected formula and bold term appears in the plan (whitespace-normalised; terms case-insensitive) and list misses in \code{details_missed}. & M & SH-1, SH-2; E-2 & A seeded formula appears in the plan, so the formula-preserved score is 1. & \stImpT \\
+\multicolumn{6}{l}{\cellcolor{decklight}\textbf{D. Slide plan and presentation}} \\
+FR-15 & generate a slide-by-slide text plan from the validated pyramid with the chosen planner (LLM or local). Any unit the LLM plan omits shall be appended from the source. & M & SH-1; E-1 & The plan contains the text of every unit, or a ``not covered'' appendix lists it. & \stImpT \\
+FR-16 & fall back to the local planner when the LLM planner fails, and record the reason. & M & SH-1; E-2 & On a forced provider error the plan is still returned, with \code{planner = local}. & \stImp \\
+FR-17 & show study cards by topic and subtopic with original images, plus the plan, pyramid and coverage ledger. & S & SH-1, SH-3; E-1 & Every placed unit appears on exactly one card. Images render inline. & \stImp \\
+\multicolumn{6}{l}{\cellcolor{decklight}\textbf{E. Persistence and history}} \\
+FR-18 & save metrics for every attempted run (success or failure), and the full result for every successful run. & M & SH-3, SH-4; E-4 & A failed run leaves \code{<id>.metrics.json} with the error. A success also leaves \code{<id>.json}. & \stImpT \\
+FR-19 & list saved results newest first and reopen any by ID. An unknown ID returns 404. & S & SH-1; E-1 & A reopened result is identical to the original response. & \stImp \\
+\multicolumn{6}{l}{\cellcolor{decklight}\textbf{F. Provider management}} \\
+FR-20 & report which providers have a configured key, without revealing key values. & S & SH-6; E-2 & \code{/api/health} returns only true or false per provider. & \stImp \\
+FR-21 & try configured providers in a fixed lane order with at most 2 attempts each, honour \code{Retry-After} up to 120~s, and cache successful responses on disk. & S & SH-1, SH-6; E-2, E-4 & When the first providers fail, a later provider serves the request. When all fail, one combined error is returned. & \stImpT \\
+FR-22 & in benchmark mode, pin one provider, model and (for OpenRouter) endpoint, bypass the cache, and reject a response served by a different model. & M & SH-4; E-2 & A substituted model raises a mismatch error with 0 cache hits. An unpinned request is rejected with 400. & \stImpT \\
+\multicolumn{6}{l}{\cellcolor{decklight}\textbf{G. Evaluation}} \\
+FR-23 & run benchmarks of the selected methods (1 to 3 repeats) on the same extracted slides, and export \code{results.csv}, \code{results.json} and \code{summary.csv}. & M & SH-3, SH-4; E-3 & The benchmark reaches state \code{finished} and the CSV export returns 200. & \stImpT \\
+FR-24 & optionally compare the local and LLM planners on the same question tree (planner A/B). & S & SH-4; E-3 & Both plans and both timings are recorded for one tree. & \stImp \\
+FR-25 & support blind review: an owner creates a study (up to 6 reviewers and 6 topics). Reviewers rate unlabelled plans through private links. Results unlock only after every reviewer submits. & M & SH-3, SH-5; E-3 & Tasks contain no method label. Results return 409 until all reviewers submit. Editing after submission returns 409. & \stImpT \\
+\multicolumn{6}{l}{\cellcolor{decklight}\textbf{H. Accounts}} \\
+FR-26 & let users register, sign in and sign out, and restrict each benchmark and review to its owner. & S & SH-4; E-2 & Another user requesting an owner's benchmark or study receives 404. & \stImpT \\
+\multicolumn{6}{l}{\cellcolor{decklight}\textbf{I. Later releases}} \\
+FR-27 & export the plan as standalone HTML or as a rendered \code{.pptx}. & C & SH-1, SH-2; E-1 & The exported file opens in a browser or in PowerPoint. & \stPlan \\
+FR-28 & score grouping against a gold-standard grouping with ARI and AMI. & C & SH-3, SH-4; E-3 & Scores are reported per method and deck. & \stPlan \\
+FR-29 & keep prompts within a configurable byte budget by splitting long decks at slide boundaries. & S & SH-1; E-2 & With a budget set, an oversized deck is split and every ID is preserved. & \stPart \\
+FR-30 & restructure at course level, and regenerate the plan while keeping slides marked as ``already taught''. & C & SH-2; E-1 & Taught slides are unchanged after regeneration. & \stPlan \\
+\end{xltabular}
+}
+
+\subsection{Priority and Status Summary}
+\begin{table}[H]
+\centering\small
+\caption{Functional requirements by priority and status}\label{tab:frsummary}
+\begin{tabular}{lccccc}
+\headrow \hd{Priority} & \hd{Impl.\ \& tested} & \hd{Implemented} & \hd{Partial} & \hd{Planned} & \hd{Total} \\
+Must (M)   & 13 & 4 & 0 & 0 & 17 \\
+Should (S) & 4  & 6 & 1 & 0 & 11 \\
+Could (C)  & 0  & 0 & 0 & 3 & 3 \\
+\midrule
+\textbf{Total} & \textbf{17} & \textbf{10} & \textbf{1} & \textbf{3} & \textbf{31} \\
+\end{tabular}
+\end{table}
+All 17 Must-have requirements are implemented, and 13 of them have passing executed tests. The four Must-haves without an executed test yet (FR-1, FR-4, FR-7, FR-16) are scheduled as TC-01, TC-03, TC-06 and TC-15 in the SDS.
+
+% =====================================================================
+\section{Non-Functional Requirements}\label{sec:nfr}
+{\footnotesize
+\begin{xltabular}{\textwidth}{L{1.15cm}L{1.6cm}Y Y C{0.6cm}L{1.6cm}}
+\caption{Non-functional requirements}\label{tab:nfr}\\
+\headrow \hd{ID} & \hd{Category} & \hd{Requirement} & \hd{Metric and target} & \hd{Pri.} & \hd{Status} \\ \endfirsthead
+\headrow \hd{ID} & \hd{Category} & \hd{Requirement} & \hd{Metric and target} & \hd{Pri.} & \hd{Status} \\ \endhead
+NFR-1 & Security & API keys exist only in \code{.env} or environment variables, never in code, API responses or saved results. & 0 key matches in a scan of tracked files and history. \code{/api/health} returns booleans only. & M & \stImpT \\
+NFR-2 & Security & Untrusted uploads are constrained. & 100\% of non-\code{.pptx} uploads rejected. Benchmark uploads over 30 MB rejected. \code{/api/run} has a size cap (gap, D-04). & M & \stPart \\
+NFR-3 & Security & The server listens on loopback only by default. Any hosted deployment requires TLS and authentication. & Default bind \code{127.0.0.1:8000}. & M & \stImp \\
+NFR-4 & Security & Passwords are stored with scrypt \cite{rfc7914} (N=$2^{14}$, r=8, p=1, 16-byte salt) and compared in constant time. Session tokens are 256-bit random, in an HttpOnly, SameSite=Lax cookie, and expire after 14 days. & Verified by code inspection. Automated test TC-27 pending (D-02). & M & \stImp \\
+NFR-5 & Privacy & OCR and embeddings run locally. Users are told before deck text is sent to a third-party provider. & Local-only sends 0 requests. A notice is shown on the upload page (gap, D-05). & M & \stPart \\
+NFR-6 & Privacy & Uploaded decks are deleted after processing. Only the extracted result is kept. & The upload is written to a temporary directory that is removed after the request. & S & \stImp \\
+NFR-7 & Reliability & No unit is lost silently. & For 100\% of runs, placed IDs + \code{missing} = extracted IDs. & M & \stImpT \\
+NFR-8 & Reliability & The cleaned pyramid never contains an invented or duplicate ID. & 0 invalid or duplicate IDs after cleaning. & M & \stImpT \\
+NFR-9 & Availability & The failure of one provider does not fail a run while another configured provider works. & At most 2 attempts per provider. When all fail, HTTP 502 with every provider's error. & S & \stImpT \\
+NFR-10 & Reproducibility & Benchmark results are attributable to one model. & Pinned runs: 0 cache hits. Served model equals requested model, otherwise the run fails. & M & \stImpT \\
+NFR-11 & Observability & Every run records stage timings, requests, retries, tokens, cost and the bottleneck stage. & Present in 100\% of saved metrics, including failed runs. & M & \stImpT \\
+NFR-12 & Performance & Extraction, including OCR, is fast enough for interactive use. & At most 20~s for a deck of about 90 units on the reference laptop. Observed: 11.3 to 14.0~s. & S & \stImpT \\
+NFR-13 & Performance & An LLM-based method completes a typical lecture with a responsive provider. & At most 300~s for about 90 units. Observed: 172~s (Embedding Hybrid), 223~s (Single prompt). & S & \stImpT \\
+NFR-14 & Usability & A first-time student can go from upload to result without help. & At most 3 actions (choose file, choose method, Transform). At least 80\% task success in a usability test with 5 or more students. & S & \stPart \\
+NFR-15 & Maintainability & Methods and prompts are modular. & Each method is one registered function. Prompts are text files in \code{app/prompts/}. A new method needs no change outside the pipeline and its registry. & S & \stImp \\
+NFR-16 & Portability & Runs on Windows, macOS and Linux. & One launcher per platform (\code{run.bat}, \code{run.sh}). Python 3.10 or later. & S & \stImp \\
+NFR-17 & Cost & The MVS runs on free-tier models. & Default models are free tiers. Per-run cost is recorded, or marked unknown if not reported. & S & \stImp \\
+NFR-18 & Ethics & Output is presented as a study aid, with its limitations visible. & Coverage and missed details are shown with every result. A disclaimer states that the output is not fact-checked. & M & \stPart \\
+NFR-19 & Legal and IP & Only content the user is entitled to use is processed. Third-party licences and provider terms are respected. & Licence inventory complete (Table~\ref{tab:validation}). An upload notice on content rights is shown. & M & \stPart \\
+NFR-20 & Quality target & Numeric targets for grouping quality and engagement are set only after measurement. & Targets fixed after a benchmark of \todo{N} decks and \todo{k} raters (OI-3). & C & \stPlan \\
+\end{xltabular}
+}
+
+\subsection{Validation of Project-Relevant Constraints}
+Table~\ref{tab:validation} records how each security, privacy, legal and ethical constraint was checked, and the result on \DocDate. The open gaps are logged as defects in the SDS.
+
+{\footnotesize
+\begin{xltabular}{\textwidth}{L{1.5cm}L{3.4cm}Y L{1.5cm}}
+\caption{Constraint validation record}\label{tab:validation}\\
+\headrow \hd{Req.} & \hd{Validation method} & \hd{Evidence and result} & \hd{Outcome} \\ \endfirsthead
+\headrow \hd{Req.} & \hd{Validation method} & \hd{Evidence and result} & \hd{Outcome} \\ \endhead
+NFR-1 & Pattern scan of tracked files and \code{.env} history; review of \code{.gitignore} & 0 matches for Google, Groq and OpenAI-style key patterns. \code{.env}, \code{data/app.db}, \code{data/cache/} and \code{data/outputs/} are git-ignored. \code{.env} has never been committed. & \pass \\
+NFR-1 & Code inspection of \code{/api/health} & Returns \code{providers_status()}, a provider-to-boolean map. & \pass \\
+NFR-2 & Code inspection of \code{/api/run} and the benchmark upload & Extension check present. 30 MB cap on benchmark uploads. No cap on \code{/api/run} (D-04). & \stPart \\
+NFR-2 & Code inspection of \codeb{/api/history/{run_id}} & ID restricted to \code{[A-Za-z0-9_.-]+}, and the resolved path must stay inside \code{data/outputs}, which blocks path traversal. & \pass \\
+NFR-3 & Launcher inspection & \code{run.sh} and \code{run.bat} start Uvicorn without \code{--host}, so it binds \code{127.0.0.1}. The static mount also serves legacy files \code{web/server.py} and \code{web/accounts.py}, which contain no secrets (D-03). & \pass{} (low-risk note) \\
+NFR-4 & Code inspection of \code{app/accounts.py} & \code{hashlib.scrypt} with a random 16-byte salt. \code{secrets.token_urlsafe(32)} tokens. Expired sessions purged. Cookie set HttpOnly and SameSite=Lax. & \pass \\
+NFR-5 & Test TC-11; code inspection & Local-only made 0 requests. OCR (RapidOCR) and embeddings (MiniLM) run in-process. No in-app notice yet; the README states that provider methods send text to the provider (D-05). & \stPart \\
+NFR-6 & Code inspection & \code{/api/run} writes the upload inside \code{tempfile.TemporaryDirectory()}. Benchmark decks are unlinked in a \code{finally} block. & \pass \\
+NFR-19 & Licence inventory & \code{python-pptx} (MIT), FastAPI (MIT), Uvicorn (BSD-3-Clause), \code{httpx} (BSD-3-Clause), RapidOCR (Apache-2.0), ONNX Runtime (MIT), FastEmbed (Apache-2.0), \code{all-MiniLM-L6-v2} (Apache-2.0), SQLite (public domain). All permit academic use and redistribution. & \pass \\
+NFR-19 & Legal review & Under the Copyright Ordinance 1962 \cite{copyright} the user remains responsible for the rights to uploaded slides. Account access control supports PECA 2016 \cite{peca} obligations against unauthorised access. Provider terms checked on 12 Dec 2026 \cite{openrouter,gemini}. A content-rights notice on upload is still to be added. & \stPart \\
+NFR-18 & Design review & Coverage, \code{missing} and \code{details_missed} are returned and shown with every result. The study-aid disclaimer in the UI is pending. & \stPart \\
+FR-25 & Test TC-25 & Reviewers are identified by labels chosen by the owner and never see method names. Results unlock only after all reviewers submit, which limits bias. \todo{Add the reviewer consent text.} & \pass \\
+\end{xltabular}
+}
+
+% =====================================================================
+\section{Use Cases}
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[font=\small]
+  \node[draw=deckblue,thick,rounded corners=6pt,minimum width=86mm,minimum height=104mm] (sysb) at (0,0) {};
+  \node[font=\bfseries\color{deckblue},anchor=north] at (sysb.north) {\ProjectTitle{}};
+  \node[usecase] (u1) at (0,4.0) {UC-1 Transform lecture deck};
+  \node[usecase] (u1a) at (0,2.9) {Choose method};
+  \node[usecase] (u2) at (0,1.8) {UC-2 Reopen saved result};
+  \node[usecase] (u6) at (0,0.7) {UC-6 Register / sign in};
+  \node[usecase] (u3) at (0,-0.4) {UC-3 Run benchmark};
+  \node[usecase] (u3a) at (0,-1.5) {Compare runs};
+  \node[usecase] (u4) at (0,-2.6) {UC-4 Create blind review};
+  \node[usecase] (u5) at (0,-3.9) {UC-5 Rate plans};
+  \node[actor] (stu) at (-6.2,3.0) {Student /\\Lecturer};
+  \node[actor] (res) at (-6.2,-1.5) {Researcher};
+  \node[actor] (rev) at (6.2,-3.9) {Blind\\reviewer};
+  \node[ext] (llm) at (6.2,2.4) {LLM\\provider};
+  \draw[thick,deckgrey] (stu) -- (u1.west); \draw[thick,deckgrey] (stu) -- (u2.west); \draw[thick,deckgrey] (stu) -- (u6.west);
+  \draw[thick,deckgrey] (res) -- (u6.west); \draw[thick,deckgrey] (res) -- (u3.west); \draw[thick,deckgrey] (res) -- (u3a.west); \draw[thick,deckgrey] (res) -- (u4.west);
+  \draw[thick,deckgrey] (rev) -- (u5.east);
+  \draw[thick,deckgrey] (llm) -- (u1.east); \draw[thick,deckgrey] (llm) -- (u3.east);
+  \draw[darr] (u1) -- node[lbl,right]{\guillemotleft include\guillemotright} (u1a);
+  \draw[darr] (u3a) -- node[lbl,right]{\guillemotleft extend\guillemotright} (u3);
+\end{tikzpicture}
+\caption{Use case diagram}\label{fig:usecase}
+\end{figure}
+
+\subsection{UC-1: Transform a Lecture Deck (core use case)}
+\begin{tabularx}{\textwidth}{L{3.2cm}Y}
+\headrow \hd{Field} & \hd{Description} \\
+Primary actor & Student or lecturer (SH-1, SH-2) \\
+Secondary actor & LLM provider (SH-7), not involved for Local-only \\
+Preconditions & Server running. For LLM methods, at least one provider key configured. \\
+Trigger & The user selects a \code{.pptx} and clicks \emph{Transform}. \\
+Main flow & 1. The user opens Home and drops or selects one \code{.pptx}. 2. The user picks a method (default Single prompt). 3. The system validates the file type (FR-1). 4. The system extracts units, images and terms (FR-2 to FR-5). 5. The system builds the pyramid with the method (FR-6 to FR-11). 6. The system cleans IDs, repairs missing ones and rephrases questions (FR-12, FR-13, FR-31). 7. The system writes the slide plan (FR-15, FR-16) and checks fidelity (FR-14). 8. The system saves the result and metrics (FR-18). 9. The Results page shows cards, images and the plan (FR-17). \\
+Alternative flows & 3a. Wrong file type: HTTP 400 and a retry message. 5a. A provider fails: the next provider in the lane is tried (FR-21). 5b. All providers fail: HTTP 502 with the reasons, and failed metrics saved. 7a. The LLM planner fails: local planner used (FR-16). \\
+Postconditions & The result is saved and appears in \emph{Previous uploads}. Coverage and missed details are visible on the Engineering page. \\
+Requirements & FR-1 to FR-18, FR-21, FR-31. NFR-5 to NFR-9, NFR-11 to NFR-14. \\
+\end{tabularx}
+
+\subsection{Other Use Cases}
+{\small
+\begin{xltabular}{\textwidth}{L{1.1cm}L{1.9cm}Y Y L{2.0cm}}
+\caption{Summary of the remaining use cases}\label{tab:uc}\\
+\headrow \hd{ID} & \hd{Actor} & \hd{Main flow} & \hd{Exceptions} & \hd{Requirements} \\ \endfirsthead
+\headrow \hd{ID} & \hd{Actor} & \hd{Main flow} & \hd{Exceptions} & \hd{Requirements} \\ \endhead
+UC-2 & Student & Open \emph{Previous uploads}, choose a result, view it. & Unknown or corrupt ID returns 404. & FR-18, FR-19 \\
+UC-3 & Researcher & Sign in. Upload a deck or choose the sample, set the slide range, methods, provider, model, endpoint and repeats. Start, poll, then inspect or export. & No key, unpinned model, duplicate method or invalid range returns 400. Server restart marks the job \code{interrupted}. & FR-22 to FR-24, FR-26 \\
+UC-4 & Researcher & Choose finished benchmarks with matching settings. Enter topics, required concepts and learning dependencies, and reviewer labels. Share one private link per reviewer. & Mismatched or incomplete benchmarks return 400. Results stay locked (409) until all reviewers submit. & FR-25, FR-26 \\
+UC-5 & Reviewer & Open the link. For each unlabelled plan, rate fidelity, grouping and curiosity, tick the concepts and dependencies covered, and give evidence. Submit. & An incomplete rating returns 400. Editing after submission returns 409. & FR-25 \\
+UC-6 & Any user & Register with email and password, sign in, sign out. & Invalid email returns 400. Wrong password is rejected. & FR-26, NFR-4 \\
+\end{xltabular}
+}
+
+% =====================================================================
+\section{Verification}\label{sec:verification}
+Requirements are verified at four levels: unit, integration, system and acceptance. The SDS (Section~8) defines test cases TC-01 to TC-37, their pass/fail criteria, the executed results and the full coverage matrix. Table~\ref{tab:verif} is the short reverse index.
+
+{\footnotesize
+\begin{xltabular}{\textwidth}{L{1.15cm}L{2.6cm}L{1.15cm}L{2.6cm}L{1.15cm}Y}
+\caption{Requirement to test-case index}\label{tab:verif}\\
+\headrow \hd{Req.} & \hd{Test cases} & \hd{Req.} & \hd{Test cases} & \hd{Req.} & \hd{Test cases} \\ \endfirsthead
+\headrow \hd{Req.} & \hd{Test cases} & \hd{Req.} & \hd{Test cases} & \hd{Req.} & \hd{Test cases} \\ \endhead
+FR-1 & TC-01 & FR-12 & TC-07, TC-12 & FR-23 & TC-23, TC-29 \\
+FR-2 & TC-02 & FR-13 & TC-12 & FR-24 & TC-24 \\
+FR-3 & TC-03 & FR-14 & TC-04 & FR-25 & TC-25 \\
+FR-4 & TC-03 & FR-15 & TC-05, TC-14 & FR-26 & TC-26, TC-27 \\
+FR-5 & TC-04 & FR-16 & TC-15 & FR-27 & TC-35 \\
+FR-6 & TC-05 & FR-17 & TC-16 & FR-28 & TC-36 \\
+FR-7 & TC-06 & FR-18 & TC-17 & FR-29 & TC-32 \\
+FR-8 & TC-07, TC-08 & FR-19 & TC-18 & FR-30 & TC-37 \\
+FR-9 & TC-09 & FR-20 & TC-19 & FR-31 & TC-13, TC-14 \\
+FR-10 & TC-10 & FR-21 & TC-20 & NFR-1 & TC-19, TC-30 \\
+FR-11 & TC-11 & FR-22 & TC-21, TC-22 & NFR-2 & TC-01, TC-31 \\
+NFR-4 & TC-27 & NFR-5 & TC-11 & NFR-7, 8 & TC-12, TC-05, TC-09 \\
+NFR-9 & TC-20 & NFR-10 & TC-21 & NFR-11 & TC-17, TC-28 \\
+NFR-12, 13 & TC-33 & NFR-14 & TC-34 & NFR-3, 6, 15--19 & Inspection (Table~\ref{tab:validation}) \\
+\end{xltabular}
+}
+
+% =====================================================================
+\section{Change Log Since Proposal Defence}\label{sec:changelog}
+The baseline is the Proposal Defence design (\PDDate) recorded in \texttt{ARCHITECTURE.md}. Each change cites the commit that introduced it, so it can be checked in the repository.
+
+{\footnotesize
+\begin{xltabular}{\textwidth}{L{0.95cm}L{1.6cm}Y Y L{1.25cm}L{1.6cm}}
+\caption{Requirements and scope change log}\label{tab:changelog}\\
+\headrow \hd{ID} & \hd{Area} & \hd{Proposal Defence baseline} & \hd{Current baseline and reason} & \hd{Date} & \hd{Commit / reqs} \\ \endfirsthead
+\headrow \hd{ID} & \hd{Area} & \hd{Proposal Defence baseline} & \hd{Current baseline and reason} & \hd{Date} & \hd{Commit / reqs} \\ \endhead
+CL-1 & Scope & Course-level pyramid first. & Lecture-level first. Course-level moved to a later release, because the MVP input is a single existing deck. & 30 Nov 2026 & \texttt{7ee083c}; FR-30 \\
+CL-2 & Input & Separate course requirements and knowledge-base uploads. & The existing slide deck is the only input and serves as both knowledge and implicit requirements. & 30 Nov 2026 & \texttt{7ee083c}; FR-1 to FR-5 \\
+CL-3 & Output & Slide generation, later narrowed to a text slide plan. & Text slide plan plus study cards. Rendered export is a Could-have. & 30 Nov 2026 & FR-15, FR-17, FR-27 \\
+CL-4 & Platform & FastAPI + Next.js + Supabase. & FastAPI + static HTML/JS + SQLite/JSON. No build toolchain and no hosted database, so it runs on a laptop (CON-5). & 30 Nov 2026 & \texttt{7ee083c}; DD-1, DD-2 \\
+CL-5 & Image content & Image parsing approach undecided (vision LLM or OCR). & Local RapidOCR, with pictures always preserved. Chosen for privacy and zero cost. & 30 Nov 2026 & \texttt{7ee083c}; FR-3, NFR-5 \\
+CL-6 & MECE enforcement & Mechanism undecided. & Enforced in code: ID cleaning, bounded repair, and missing-ID reporting. & 30 Nov 2026 & FR-12, FR-13 \\
+CL-7 & Accounts & Supabase Auth. & Local SQLite accounts with scrypt hashing and owner-scoped evaluation data. & 12 Dec 2026 & \texttt{38e45e7}; FR-26, NFR-4 \\
+CL-8 & Metrics & ``Benchmarking against the baseline'' undefined. & Per-stage timing, tokens, retries, bottleneck and cost recorded for every run. & 14 Dec 2026 & \texttt{36b0795}; FR-18, NFR-11 \\
+CL-9 & Context limits & Not designed. & Opt-in prompt byte budget with splitting at slide boundaries. & 14 Dec 2026 & \texttt{36b0795}; FR-29 \\
+CL-10 & LLM providers & Free tiers of Google AI Studio and OpenRouter. & Five providers in a fallback lane, a disk cache, and pinned benchmark models. & 14--16 Dec 2026 & \texttt{36b0795}, \texttt{d07061c}; FR-21, FR-22 \\
+CL-11 & Methods & One unconstrained LLM call (``degenerate'' prototype). & Six methods: Single prompt, Stepwise, three hybrids and Local-only. & 16 Dec 2026 & \texttt{d07061c}; FR-6 to FR-11 \\
+CL-12 & Evaluation & Not defined. & Pinned benchmarks, comparison view and blind expert review. ARI/AMI deferred. & 16 Dec 2026 & \texttt{d07061c}; FR-23 to FR-25, FR-28 \\
+CL-13 & Question style & Not specified. & Added FR-31: curiosity-led questions, replacing answer-revealing openings. & 16 Dec 2026 & \texttt{d07061c}; FR-31 \\
+CL-14 & UI & Upload only. & Method selector on Home; cost estimate in comparisons. & 16 Dec 2026 & \texttt{5dcd3c3}; FR-17, FR-23 \\
+CL-15 & Quality attributes & Not stated. & Measurable non-functional requirements and constraint validation added (this version). & 16 Dec 2026 & NFR-1 to NFR-20 \\
+\end{xltabular}
+}
+
+% =====================================================================
+\section{Open Issues}
+\begin{enumerate}[label=OI-\arabic*]
+  \item Fill in team, group and supervisor details, and the Proposal Defence date (\texttt{meta.tex}).
+  \item Add supervisor feedback dates and content to E-3.
+  \item Fix numeric targets for grouping quality (ARI/AMI) and engagement, and the number of decks and raters (NFR-20, FR-28).
+  \item Run a student usability test (NFR-14), and record any student or lecturer elicitation as E-5.
+  \item Close defects D-02 to D-05 (SDS Section~8.6): automated authentication tests, an upload size cap on \code{/api/run}, removal of the legacy \code{web/*.py} files, and the in-app privacy notice and study-aid disclaimer.
+  \item Decide whether standalone HTML export (FR-27) is moved into the final-defence scope.
+\end{enumerate}
+
+% =====================================================================
+\addcontentsline{toc}{section}{References}
+% ---- begin references.tex ----
+% =====================================================================
+%  references.tex  --  shared reference list (no bibtex run needed)
+% =====================================================================
+\begin{thebibliography}{99}\small
+\setlength{\itemsep}{2pt}
+
+\bibitem{iso29148} ISO/IEC/IEEE 29148:2018, \emph{Systems and software engineering -- Life cycle processes -- Requirements engineering}. ISO/IEC/IEEE, 2018.
+
+\bibitem{ieee1016} IEEE Std 1016-2009, \emph{IEEE Standard for Information Technology -- Systems Design -- Software Design Descriptions}. IEEE, 2009.
+
+\bibitem{iso29119} ISO/IEC/IEEE 29119-3:2021, \emph{Software and systems engineering -- Software testing -- Part 3: Test documentation}. ISO/IEC/IEEE, 2021.
+
+\bibitem{moscow} Agile Business Consortium, ``MoSCoW Prioritisation,'' \emph{DSDM Agile Project Framework}, ch.~10. [Online]. Available: \url{https://www.agilebusiness.org}
+
+\bibitem{nygard} M. Nygard, ``Documenting Architecture Decisions,'' Cognitect blog, Nov. 2011. [Online]. Available: \url{https://cognitect.com/blog/2011/11/15/documenting-architecture-decisions}
+
+\bibitem{minto} B. Minto, \emph{The Pyramid Principle: Logic in Writing and Thinking}, 3rd ed. Harlow, U.K.: Pearson Education, 2009.
+
+\bibitem{sweller} J. Sweller, ``Cognitive load during problem solving: Effects on learning,'' \emph{Cognitive Science}, vol.~12, no.~2, pp.~257--285, 1988.
+
+\bibitem{loewenstein} G. Loewenstein, ``The psychology of curiosity: A review and reinterpretation,'' \emph{Psychological Bulletin}, vol.~116, no.~1, pp.~75--98, 1994.
+
+\bibitem{lostmiddle} N. F. Liu, K. Lin, J. Hewitt, A. Paranjape, M. Bevilacqua, F. Petroni, and P. Liang, ``Lost in the middle: How language models use long contexts,'' \emph{Transactions of the Association for Computational Linguistics}, vol.~12, pp.~157--173, 2024.
+
+\bibitem{hallucination} Z. Ji \emph{et al.}, ``Survey of hallucination in natural language generation,'' \emph{ACM Computing Surveys}, vol.~55, no.~12, pp.~1--38, 2023.
+
+\bibitem{sbert} N. Reimers and I. Gurevych, ``Sentence-BERT: Sentence embeddings using Siamese BERT-networks,'' in \emph{Proc. EMNLP-IJCNLP}, 2019, pp.~3982--3992.
+
+\bibitem{minilm} W. Wang, F. Wei, L. Dong, H. Bao, N. Yang, and M. Zhou, ``MiniLM: Deep self-attention distillation for task-agnostic compression of pre-trained transformers,'' in \emph{Advances in Neural Information Processing Systems (NeurIPS)}, vol.~33, 2020.
+
+\bibitem{ari} L. Hubert and P. Arabie, ``Comparing partitions,'' \emph{Journal of Classification}, vol.~2, pp.~193--218, 1985.
+
+\bibitem{ami} N. X. Vinh, J. Epps, and J. Bailey, ``Information theoretic measures for clusterings comparison,'' \emph{Journal of Machine Learning Research}, vol.~11, pp.~2837--2854, 2010.
+
+\bibitem{rfc7914} C. Percival and S. Josefsson, ``The scrypt password-based key derivation function,'' RFC 7914, IETF, Aug. 2016.
+
+\bibitem{owasp} OWASP Foundation, ``OWASP Top 10:2021.'' [Online]. Available: \url{https://owasp.org/Top10/}
+
+\bibitem{peca} Government of Pakistan, \emph{Prevention of Electronic Crimes Act, 2016} (Act No.~XL of 2016).
+
+\bibitem{copyright} Government of Pakistan, \emph{Copyright Ordinance, 1962} (as amended).
+
+\bibitem{fastapi} S. Ram\'irez, ``FastAPI documentation.'' [Online]. Available: \url{https://fastapi.tiangolo.com}
+
+\bibitem{pptx} S. Canny, ``python-pptx documentation.'' [Online]. Available: \url{https://python-pptx.readthedocs.io}
+
+\bibitem{rapidocr} RapidAI, ``RapidOCR: OCR toolbox based on ONNX Runtime.'' [Online]. Available: \url{https://github.com/RapidAI/RapidOCR}
+
+\bibitem{fastembed} Qdrant, ``FastEmbed: lightweight embedding generation.'' [Online]. Available: \url{https://github.com/qdrant/fastembed}
+
+\bibitem{sqlite} SQLite Consortium, ``SQLite documentation.'' [Online]. Available: \url{https://www.sqlite.org/docs.html}
+
+\bibitem{openrouter} OpenRouter, ``API reference and free models.'' [Online]. Available: \url{https://openrouter.ai/docs} (checked 12 Dec 2026).
+
+\bibitem{gemini} Google, ``Gemini API rate limits.'' [Online]. Available: \url{https://ai.google.dev/gemini-api/docs/rate-limits} (checked 12 Dec 2026).
+
+\bibitem{deepseek} DeepSeek, ``Models and pricing.'' [Online]. Available: \url{https://api-docs.deepseek.com/quick_start/pricing/}
+
+\bibitem{repo} Deckly team, \emph{FYP-Deckly source repository}, including \texttt{README.md}, \texttt{ARCHITECTURE.md} and \texttt{docs/}. [Online]. Available: \RepoLink
+
+\end{thebibliography}
+
+% ---- end references.tex ----
+
+% =====================================================================
+\appendix
+\section{Mapping to the Mid Defence Rubric}
+\begin{tabularx}{\textwidth}{L{5cm}Y}
+\headrow \hd{Rubric criterion} & \hd{Where it is addressed} \\
+1. Requirements specification & Sections 4 and 5: functional and non-functional requirements separated, measurable, prioritised (MoSCoW) and traced to stakeholders (Tables~\ref{tab:stakeholders}, \ref{tab:elicitation}). Constraint validation in Table~\ref{tab:validation}. Change log in Section~\ref{sec:changelog}. \\
+2. Architecture and design & SDS Sections 2 to 6 \\
+3. Test strategy and traceability & Section~\ref{sec:verification} here; SDS Section 8 \\
+4. MVS and feasibility & SDS Section 9 \\
+6. Documentation quality & Shared glossary and identifiers; numbered, captioned figures; version history; references \\
+\end{tabularx}
+
+\end{document}
