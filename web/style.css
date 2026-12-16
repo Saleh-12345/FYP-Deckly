@@ -203,12 +203,16 @@ main.wrap.result-wrap { width: min(99vw, 112rem); max-width: none; margin-top: 0
 .slide-topic { margin: 0 0 .75rem; color: var(--orange-deep); font-size: .85rem; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; }
 .slide-subtopic { display: inline-block; margin: 0 0 1rem; padding: .25rem .65rem; border-radius: 999px; background: var(--orange-soft); font-size: .85rem; font-weight: 600; }
 .slide-card h2 { margin: 0 0 .85rem; font-size: clamp(1.35rem, 3vw, 2.1rem); line-height: 1.15; }
+.slide-toolbar { display: flex; flex-wrap: wrap; gap: .5rem 1rem; align-items: center; justify-content: center; }
+#download-powerpoint { padding: .45rem .75rem; font-weight: 600; text-underline-offset: .2em; }
+.slide-setup { margin: 0; color: var(--muted); max-width: 65ch; }
+.slide-source { display: block; margin-top: .4rem; color: var(--muted); }
 .slide-content { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 24rem), 1fr)); gap: .75rem; }
 .slide-content-block { padding: .75rem .9rem; border: 1px solid var(--line); border-radius: 12px; background: #fff; white-space: pre-wrap; font-size: 1rem; }
 .slide-visual { display: block; max-width: 100%; max-height: 12rem; margin: .75rem auto 0; object-fit: contain; }
 .slide-dots { display: flex; justify-content: center; gap: .55rem; margin: 0 0 .75rem; overflow-x: auto; padding: .15rem .1rem .25rem; }
-.slide-dot { flex: 0 0 3rem; width: 3rem; height: 3rem; min-width: 3rem; padding: 0; border: 2px solid var(--orange-deep); border-radius: 50%; background: var(--orange); color: var(--ink); font-size: 1rem; }
-.slide-dot.active { border-color: var(--orange-deep); background: var(--cream); }
+.slide-dot { flex: 0 0 3rem; width: 3rem; height: 3rem; min-width: 3rem; padding: 0; border: 2px solid var(--orange-deep); border-radius: 50%; background: var(--cream); color: var(--ink); font-size: 1rem; }
+.slide-dot.active { background: var(--orange); }
 
 /* Engineering page */
 .stack { display: grid; gap: 3rem; padding-top: 3rem; padding-bottom: 5rem; }

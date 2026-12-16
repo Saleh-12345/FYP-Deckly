@@ -1,0 +1,84 @@
+{
+  "floyd": [
+    {
+      "title": "Can one extra stop make a route shorter?",
+      "setup": "The best known route from A to C costs 12. A to B costs 4 and B to C costs 5. Predict what happens when B becomes an allowed stop."
+    },
+    {
+      "title": "Which route wins when B is allowed?",
+      "source_ids": ["S6.2", "S6.18", "S6.19"],
+      "text": "Keep the old route at 12, or go through B for 4 + 5 = 9. The new best distance is 9. If the route through B cost more, the old distance would stay."
+    },
+    {
+      "title": "How do we apply the same choice to every pair?",
+      "source_ids": ["S7.4", "S7.6", "S7.8", "S7.10"],
+      "text": "Start with direct edge weights, zero on the diagonal, and ∞ where there is no edge.\nFor each intermediate vertex k, update each pair i, j:\ndᵢⱼ(k) = min(dᵢⱼ(k−1), dᵢₖ(k−1) + dₖⱼ(k−1)).\nAfter the last round, every vertex has been allowed as an intermediate."
+    },
+    {
+      "title": "Why does the algorithm take cubic time?",
+      "source_ids": ["S8.2", "S8.14"],
+      "text": "For each of n possible intermediate vertices, compare routes for all n² ordered pairs. That makes Θ(n³) time. The distance matrix can be updated in place."
+    },
+    {
+      "title": "How do we recover the route itself?",
+      "source_ids": ["S9.2", "S9.3"],
+      "text": "Keep a predecessor matrix alongside the distances. If the best route from i to j starts going through k, use the predecessor of j on the k-to-j route. Follow the predecessors from j back to i to recover the path."
+    },
+    {
+      "title": "What would a negative diagonal tell us?",
+      "source_ids": ["S10.10"],
+      "text": "A negative value at dᵢᵢ means a route can start at i and return to i with a total cost below zero. That reveals a negative-weight cycle."
+    },
+    {
+      "title": "Try the recurrence on a different pair",
+      "source_ids": ["S7.6"],
+      "text": "The current distance from Q to T is 10. Going via R would use subpaths of cost 3 and 8. Predict whether the distance changes."
+    },
+    {
+      "title": "The old route still wins",
+      "source_ids": ["S7.6"],
+      "text": "The detour costs 11, so the update is min(10, 11) = 10. Allowing a new intermediate vertex adds an option, and the recurrence keeps the cheapest one."
+    }
+  ],
+  "johnson": [
+    {
+      "title": "How can we use Dijkstra when some edges are negative?",
+      "setup": "Suppose a direct route costs 5 and a two-edge route costs 2 + 2. Predict which route wins if we add 3 to every edge."
+    },
+    {
+      "title": "Adding a constant can change the winning route",
+      "source_ids": ["S20.8", "S21.2"],
+      "text": "Before the change, the two-edge route wins, 4 versus 5. After adding 3 per edge, the direct route costs 8 and the two-edge route costs 10. The longer route picked up the adjustment twice."
+    },
+    {
+      "title": "Can every route gain the same amount?",
+      "source_ids": ["S21.2", "S21.13", "S21.14"],
+      "text": "Johnson uses ŵ(u, v) = w(u, v) + h(u) − h(v). Along a route, the h terms at the intermediate vertices cancel. Every route from u to v changes by the same amount h(u) − h(v), so the cheapest route stays cheapest."
+    },
+    {
+      "title": "Where do the potentials h come from?",
+      "source_ids": ["S22.2", "S22.9", "S22.10", "S24.10"],
+      "text": "Add a new source s with zero-cost edges to all vertices. Run Bellman–Ford from s and set h(v) to the resulting distance to v. The shortest-path inequality gives h(v) ≤ h(u) + w(u, v), so every reweighted edge is nonnegative. A negative cycle stops the procedure."
+    },
+    {
+      "title": "How do we get the original distances back?",
+      "source_ids": ["S20.7", "S20.20", "S25.4"],
+      "text": "Run Dijkstra from each original vertex using nonnegative reweighted edges. Convert each reachable distance back:\nδ(u, v) = δ̂(u, v) + h(v) − h(u)."
+    },
+    {
+      "title": "For which graphs does this pay off?",
+      "source_ids": ["S26.6", "S26.10", "S26.16"],
+      "text": "Johnson pays for Bellman–Ford once and then runs Dijkstra from every source. That can pay off on sparse graphs. Floyd–Warshall is a straightforward choice for dense graphs."
+    },
+    {
+      "title": "Try converting a distance back",
+      "source_ids": ["S20.20"],
+      "text": "Suppose the reweighted distance from u to v is 12 and the potentials are h(u) = 3 and h(v) = 1. Predict the distance in the original graph."
+    },
+    {
+      "title": "The original distance is 10",
+      "source_ids": ["S20.20", "S21.14"],
+      "text": "Apply the inverse adjustment: 12 + 1 − 3 = 10. Reweighting changes the reported distance by an endpoint correction while preserving the winning route."
+    }
+  ]
+}

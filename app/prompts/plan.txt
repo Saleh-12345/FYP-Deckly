@@ -1,8 +1,12 @@
-Write a curiosity-driven slide plan from the pyramid and source units below.
+Write a self-contained teaching slide plan from the pyramid and source units below.
 
 Requirements:
 - Start with the pyramid's opening puzzle and any prediction prompt before revealing the answer.
-- Keep the pyramid's learning order. Use each child question as the next discovery toward resolving the opening puzzle.
+- Keep the pyramid's learning order. Use its questions at meaningful transitions and for prediction or practice.
+- Give most slides concise declarative teaching titles. Teach the prerequisite, definition or rule, why it works, and how to apply it wherever the source supports them.
+- Give each slide one teaching point, in at most three short blocks. Show equations as separate lines. Break long pseudocode into short stages. Put long explanations in speaker notes.
+- Keep worked examples, comparisons, diagrams, code, boundary cases and limitations in the teaching sequence whenever provided. Walk through multi-step examples before giving the result.
+- End with a concise, source-grounded answer to the opening puzzle and the important takeaways.
 - Preserve the source meaning, especially definitions, equations, and text recognized from images.
 - Include every source unit ID in square brackets exactly as written, such as [S2.1].
 - Do not invent facts or omit relevant details. Use concise explanations and transitions.

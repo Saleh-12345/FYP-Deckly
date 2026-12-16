@@ -58,6 +58,22 @@ function store(key, value) {
 const getMethod = () => store("cne:method") || "single";
 const demo = new URLSearchParams(location.search).has("demo");
 
+function saveResult(data, savedId) {
+  const result = {
+    runId: data.run_id || savedId,
+    slides: data.lesson_slides || data.slides || [],
+    visuals: data.visuals || [],
+    pyramid: data.pyramid,
+    lessonRevision: 2,
+  };
+  try {
+    sessionStorage.setItem("cne:result", JSON.stringify(result));
+  } catch (error) {
+    if (!result.runId) throw error;
+    sessionStorage.setItem("cne:result", JSON.stringify({runId: result.runId}));
+  }
+}
+
 const DEMO = {
   ids: ["S1.1", "S2.1", "S2.2", "S3.1", "S4.1", "S4.2", "S5.1", "S6.1"],
   missing: ["S4.2"],
@@ -138,11 +154,7 @@ function initHistoryPicker() {
         $("run-info").scrollIntoView({ behavior: "smooth", block: "start" });
         return;
       }
-      sessionStorage.setItem("cne:result", JSON.stringify({
-        slides: data.slides || [],
-        visuals: data.visuals || [],
-        pyramid: data.pyramid,
-      }));
+      saveResult(data, select.value);
       window.location.assign("result.html");
     } catch (error) {
       status.textContent = error.message || "Could not open saved slides.";
@@ -219,11 +231,7 @@ function initHome() {
       if (res.status === 401) return location.replace(loginUrl());
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.detail || "The server returned an error (" + res.status + ").");
-      sessionStorage.setItem("cne:result", JSON.stringify({
-        slides: data.slides || [],
-        visuals: data.visuals || [],
-        pyramid: data.pyramid,
-      }));
+      saveResult(data);
       const resultUrl = new URL("result.html", location.href);
       resultUrl.searchParams.set("uploaded", "success");
       if (duplicate) resultUrl.searchParams.set("duplicate", "1");
@@ -247,7 +255,7 @@ function fileExtension(name) {
   return index < 0 ? "" : name.slice(index).toLowerCase();
 }
 
-function initResult() {
+async function initResult() {
   const resultParams = new URLSearchParams(location.search);
   if (resultParams.get("uploaded") === "success") {
     const status = $("result-upload-status");
@@ -259,10 +267,19 @@ function initResult() {
   let data;
   try {
     data = demo ? DEMO : JSON.parse(sessionStorage.getItem("cne:result") || "null");
+    if (!demo && data?.runId && (!data.slides || data.lessonRevision !== 2)) {
+      const id = data.runId;
+      const response = await fetch(`api/history/${encodeURIComponent(id)}`);
+      if (response.ok) {
+        const saved = await response.json();
+        saveResult(saved, id);
+        data = {runId: id, slides: saved.lesson_slides || saved.slides, visuals: saved.visuals, pyramid: saved.pyramid};
+      }
+    }
   } catch {
     data = null;
   }
-  const slides = data && data.slides || [];
+  const slides = data?.slides || [];
   if (!slides.length) {
     $("result-empty").hidden = false;
     return;
@@ -271,21 +288,40 @@ function initResult() {
     $("result-tree").append(buildNode(data.pyramid, true));
     $("result-pyramid").hidden = false;
   }
+  if (data.runId) {
+    const download = $("download-powerpoint");
+    download.href = `api/history/${encodeURIComponent(data.runId)}/powerpoint`;
+    download.hidden = false;
+  }
 
   const visualsById = Object.fromEntries((data.visuals || []).map((visual) => [visual.id, visual]));
   let currentSlide = 0;
 
   function renderSlide() {
     const slide = slides[currentSlide];
-    $("slide-topic").textContent = slide.topic || "Lecture topic";
-    $("slide-subtopic").textContent = slide.subtopic || "";
+    const opening = slide.kind === "opening";
+    $("slide-topic").textContent = opening ? "" : slide.topic || "Lecture topic";
+    $("slide-subtopic").textContent = opening ? "" : slide.subtopic || "";
+    $("slide-topic").hidden = opening;
+    $("slide-subtopic").hidden = opening || !slide.subtopic;
     $("slide-title").textContent = slide.title || "Key idea";
+    $("slide-setup").textContent = slide.setup || slide.question || (opening ? "Take a moment to consider your answer before continuing." : "");
+    $("slide-setup").hidden = !$("slide-setup").textContent;
     $("previous-slide").disabled = currentSlide === 0;
     $("next-slide").disabled = currentSlide === slides.length - 1;
     const body = $("slide-content");
     body.replaceChildren();
     (slide.content || []).forEach((item) => {
-      const block = el("div", "slide-content-block", item.text || "");
+      const block = el("div", "slide-content-block");
+      if (item.label) block.append(el("strong", "", item.label), document.createElement("br"));
+      if (item.format === "code") {
+        const code = document.createElement("pre");
+        code.style.overflowX = "auto";
+        code.append(el("code", "", item.text || ""));
+        block.append(code);
+      } else if (item.text) {
+        block.append(document.createTextNode(item.text));
+      }
       (item.visual_ids || []).forEach((id) => {
         const visual = visualsById[id];
         if (!visual) return;
@@ -295,10 +331,23 @@ function initResult() {
         img.alt = "Lecture diagram or image";
         block.append(img);
       });
+      const sourceIds = item.source_ids || (item.source_id ? [item.source_id] : []);
+      if (sourceIds.length) block.append(el("small", "slide-source", `Source · ${sourceIds.join(", ")}`));
       body.append(block);
     });
+    if (slide.notes?.length) {
+      const details = document.createElement("details");
+      details.append(el("summary", "", "Speaker notes"));
+      slide.notes.forEach(({ text, source_id }) => {
+        const note = el("div", "slide-content-block", text);
+        if (source_id) note.append(el("small", "slide-source", `Source · ${source_id}`));
+        details.append(note);
+      });
+      body.append(details);
+    }
     const dots = $("slide-dots");
     dots.replaceChildren();
+    if (slides.length > 12) dots.textContent = "Slide " + (currentSlide + 1) + " of " + slides.length;
     if (slides.length <= 12) slides.forEach((_, index) => {
       const dot = el("button", "slide-dot" + (index === currentSlide ? " active" : ""), String(index + 1));
       dot.type = "button";
@@ -345,7 +394,7 @@ function showRun(data) {
     ["Method", METHODS[m.approach] || m.approach || "-"],
     ["Model", models.join(", ") || m.provider || "-"],
     ["Tokens", m.tokens ? m.tokens.toLocaleString() : "-"],
-    ["Time", m.seconds ? m.seconds + " s" : "-"],
+    ["Elapsed time", m.seconds ? m.seconds + " s" : "-"],
   ].forEach(([k, v]) => {
     const box = el("div");
     box.append(el("dt", "", k), el("dd", "", String(v)));
@@ -362,7 +411,9 @@ function showRun(data) {
       avg_seconds_per_request: metrics.avg_seconds_per_request,
       peak_60s_rpm: metrics.peak_60s_rpm, peak_60s_input_tpm: metrics.peak_60s_input_tpm,
       cost_usd: metrics.cost_usd, usage_unknown_requests: metrics.usage_unknown_requests,
-      prompt_bytes: metrics.prompt_bytes, retry_wait_seconds: metrics.retry_wait_seconds,
+      prompt_bytes: metrics.prompt_bytes, latency_seconds: metrics.latency_seconds,
+      rate_limit_wait_seconds: metrics.rate_limit_wait_seconds, retry_wait_seconds: metrics.retry_wait_seconds,
+      successful_request_seconds: metrics.successful_request_seconds, failed_request_seconds: metrics.failed_request_seconds,
       planner: metrics.planner, bottleneck: metrics.bottleneck, stages: metrics.stages,
     }, null, 2)));
     meta.append(box);

@@ -100,15 +100,52 @@ class PipelineBenchmarkTests(unittest.TestCase):
         self.assertEqual(stats["requests"][0]["served_model"], "another-model")
         self.assertEqual(stats.get("cache_hits", 0), 0)
 
+    def test_pinned_model_waits_through_multiple_rate_limits(self):
+        request = httpx.Request("POST", "https://example.com")
+        errors = [httpx.Response(429, headers={"Retry-After": str(delay)}, request=request,
+                                 json={"error": {"message": "Rate limit reached"}})
+                  for delay in (6, 29, 14)]
+        response = httpx.Response(200, request=request, json={
+            "model": "expected-model", "choices": [{"message": {"content": "Valid answer."}}],
+        })
+        stats = {}
+        with patch.dict(llm.os.environ, {"GROQ_API_KEY": "test"}), \
+                patch.object(llm.httpx, "post", side_effect=[*errors, response]), \
+                patch.object(llm.time, "sleep") as sleep:
+            with llm.use_pinned_model(llm.PinnedModel("groq", "expected-model")):
+                self.assertEqual(llm.ask_text("Write a plan", stats=stats), "Valid answer.")
+        self.assertEqual([call.args[0] for call in sleep.call_args_list], [6, 29, 14])
+        self.assertEqual([attempt["status"] for attempt in stats["requests"]], ["failed"] * 3 + ["success"])
+        self.assertEqual([attempt["model"] for attempt in stats["requests"]], ["expected-model"] * 4)
+
+    def test_request_over_its_entire_quota_does_not_wait(self):
+        response = httpx.Response(429, request=httpx.Request("POST", "https://example.com"),
+                                  json={"error": {"message": "Request too large for model; lower max_tokens."}})
+        with patch.dict(llm.os.environ, {"GROQ_API_KEY": "test"}), \
+                patch.object(llm.httpx, "post", return_value=response), \
+                patch.object(llm.time, "sleep") as sleep:
+            with llm.use_pinned_model(llm.PinnedModel("groq", "expected-model")):
+                with self.assertRaisesRegex(llm.LLMError, "lower max_tokens"):
+                    llm.ask_text("Write a plan", stats={})
+        sleep.assert_not_called()
+
     def test_bottleneck_distinguishes_rate_limit_wait_from_request_time(self):
         stats = {"stage_seconds": {"extraction": 0.5, "question_tree": 4.0}}
         stats["requests"] = [{"stage": "question_tree", "seconds": 1, "status": "failed",
-                              "http_status": 429, "started_at": "2026-01-01T00:00:00+00:00"}]
+                              "http_status": 429, "started_at": "2026-01-01T00:00:00+00:00"},
+                             {"stage": "question_tree", "seconds": 0.3, "status": "success",
+                              "started_at": "2026-01-01T00:00:04+00:00"}]
         stats["retry_waits"] = [{"stage": "question_tree", "reason": "rate_limit", "seconds": 2.5}]
         metrics = summarize(stats, 4.5)
         self.assertEqual(metrics["bottleneck"]["stage"], "question_tree")
         self.assertEqual(metrics["bottleneck"]["component"], "retry_wait_seconds")
         self.assertEqual(metrics["rate_limited_requests"], 1)
+        self.assertEqual(metrics["rate_limit_wait_seconds"], 2.5)
+        self.assertEqual(metrics["failed_request_seconds"], 1)
+        self.assertEqual(metrics["successful_request_seconds"], 0.3)
+        self.assertEqual(metrics["avg_seconds_per_request"], 0.3)
+        self.assertEqual(metrics["total_seconds"], 4.5)
+        self.assertEqual(metrics["latency_seconds"], 1)
         with measure(stats, "slide_plan"):
             pass
         self.assertIn("slide_plan", stats["stage_seconds"])

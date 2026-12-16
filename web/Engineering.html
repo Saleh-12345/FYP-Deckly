@@ -88,6 +88,7 @@
         <div class="comparison-switch" role="group" aria-label="Comparison view">
           <button type="button" data-view="pyramid" aria-pressed="true">Question pyramids</button>
           <button type="button" data-view="plan" aria-pressed="false">Slide plans</button>
+          <button type="button" data-view="composition" aria-pressed="false">Slide composition</button>
           <button type="button" data-view="metrics" aria-pressed="false">Metrics</button>
         </div>
         <div id="comparison-pickers" class="comparison-pickers">
@@ -103,10 +104,12 @@
       <div id="comparison-panes" class="comparison-panes" data-side="left" hidden>
         <section class="comparison-pane" id="comparison-pane-left" aria-labelledby="comparison-name-left">
           <h2 id="comparison-name-left"></h2>
+          <a id="comparison-download-left" hidden download>Download PowerPoint</a>
           <div id="comparison-content-left" class="comparison-scroll" tabindex="0" role="region" aria-labelledby="comparison-name-left"></div>
         </section>
         <section class="comparison-pane" id="comparison-pane-right" aria-labelledby="comparison-name-right">
           <h2 id="comparison-name-right"></h2>
+          <a id="comparison-download-right" hidden download>Download PowerPoint</a>
           <div id="comparison-content-right" class="comparison-scroll" tabindex="0" role="region" aria-labelledby="comparison-name-right"></div>
         </section>
       </div>

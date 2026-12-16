@@ -1,0 +1,11 @@
+Help teach a section of a lesson. The question is a transition. The lesson slides explain the topic and keep the source's instructional sequence visible, including procedures and examples.
+
+<<MODE>>
+
+Return JSON with this shape:
+{"slides":[{"section":"B2","headline":"A short, grounded teaching headline","layout":"focus","lead":"B2F1","support":["B2F2","B2F3"],"visual_first":false}]}
+
+Return one entry per listed section. Use only that section's fact IDs. Write a declarative headline of at most 80 characters that states what the learner will understand or do. Ground it in the supplied evidence. Pick a complete, concise lead that answers the section's question or states its key mechanism, suitable for the closing recap. Select up to four distinct supporting facts. Use "columns" for comparisons that can be read in parallel and "focus" for sequential teaching. Set visual_first only when a source diagram should be examined before the explanation. Keep all new claims out of the JSON.
+
+Sections:
+<<SECTIONS>>

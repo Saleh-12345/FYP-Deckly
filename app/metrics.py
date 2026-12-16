@@ -28,6 +28,48 @@ def measure(stats, name):
             stats["_stage"] = parent
 
 
+def with_latency_breakdown(row):
+    """Use only usable responses for model latency, including on older saved runs."""
+    requests = row.get("requests", [])
+    failed = [request for request in requests if request.get("status") != "success"
+              or (request.get("finish_reason") or "").lower() in {"length", "max_tokens"}]
+    successful = len(requests) - len(failed)
+    failed_seconds = sum(request.get("seconds", 0) for request in failed)
+    request_seconds = sum(request.get("seconds", 0) for request in requests)
+    model_seconds = request_seconds - failed_seconds
+    stages = {}
+    for name, detail in row.get("stages", {}).items():
+        failed_here = sum(request.get("seconds", 0) for request in failed if request.get("stage") == name)
+        stages[name] = {
+            **detail,
+            "successful_request_seconds": round(max(0, detail["provider_seconds"] - failed_here), 4),
+            "failed_request_seconds": round(failed_here, 4),
+        }
+    slowest = max(stages, key=lambda name: stages[name]["seconds"], default=None)
+    bottleneck = None
+    if slowest:
+        detail = stages[slowest]
+        component = max(
+            ("successful_request_seconds", "failed_request_seconds", "retry_wait_seconds", "local_seconds"),
+            key=detail.get,
+        )
+        bottleneck = {"stage": slowest, "component": component, **detail}
+    elapsed = row.get("total_seconds")
+    latency = None
+    accepted_truncation = any(request.get("status") == "success" for request in failed)
+    if elapsed is not None and row.get("status") not in {"failed", "fallback"} and not accepted_truncation:
+        latency = round(max(0, elapsed - row.get("retry_wait_seconds", 0) - failed_seconds), 4)
+    return {
+        **row,
+        "stages": stages,
+        "bottleneck": bottleneck,
+        "latency_seconds": latency,
+        "successful_request_seconds": round(model_seconds, 4),
+        "failed_request_seconds": round(failed_seconds, 4),
+        "avg_seconds_per_request": round(model_seconds / successful, 4) if successful else None,
+    }
+
+
 def summarize(stats, seconds):
     requests = stats.get("requests", [])
     inputs = sum(r.get("input_tokens") or 0 for r in requests)
@@ -44,11 +86,6 @@ def summarize(stats, seconds):
             "retry_wait_seconds": round(waiting, 4),
             "local_seconds": round(max(0.0, elapsed - remote - waiting), 4),
         }
-    slowest = max(stages, key=lambda name: stages[name]["seconds"], default=None)
-    component = max(
-        ("provider_seconds", "retry_wait_seconds", "local_seconds"),
-        key=stages[slowest].get,
-    ) if slowest else None
     known_costs = [r["cost_usd"] for r in requests if r.get("cost_usd") is not None]
     peak_rpm, peak_input_tpm, peak_total_tpm = 0, 0, 0
     from datetime import datetime
@@ -59,7 +96,7 @@ def summarize(stats, seconds):
         peak_rpm = max(peak_rpm, len(window))
         peak_input_tpm = max(peak_input_tpm, sum(r.get("input_tokens") or 0 for r in window))
         peak_total_tpm = max(peak_total_tpm, sum(r.get("total_tokens") or 0 for r in window))
-    return {
+    return with_latency_breakdown({
         "request_count": len(requests),
         "failed_requests": sum(r["status"] != "success" for r in requests),
         "cache_hits": stats.get("cache_hits", 0),
@@ -71,7 +108,6 @@ def summarize(stats, seconds):
         "rate_limit_wait_seconds": round(sum(r["seconds"] for r in retry_waits
                                             if r["reason"] == "rate_limit"), 4),
         "stages": stages,
-        "bottleneck": {"stage": slowest, "component": component, **stages[slowest]} if slowest else None,
         "failed_stage": stats.get("failed_stage"),
         "planner": stats.get("planner"),
         "planner_fallback": stats.get("planner_fallback"),
@@ -81,7 +117,6 @@ def summarize(stats, seconds):
         "usage_unknown_requests": sum(r.get("total_tokens") is None for r in requests),
         "total_seconds": round(seconds, 4),
         "request_seconds": round(sum(r["seconds"] for r in requests), 4),
-        "avg_seconds_per_request": round(sum(r["seconds"] for r in requests) / len(requests), 4) if requests else None,
         "avg_rpm": round(len(requests) * 60 / seconds, 2) if seconds else None,
         "avg_input_tpm": round(inputs * 60 / seconds, 2) if seconds else None,
         "peak_60s_rpm": peak_rpm, "peak_60s_input_tpm": peak_input_tpm,
@@ -89,7 +124,7 @@ def summarize(stats, seconds):
         "known_cost_usd": sum(known_costs),
         "cost_usd": sum(known_costs) if len(known_costs) == len(requests) else None,
         "requests": requests,
-    }
+    })
 
 
 def save_metrics(directory, run_id, metrics):
@@ -105,7 +140,7 @@ def export_report(directory):
     directory = Path(directory)
     runs, requests = [], []
     for path in sorted(directory.glob("*.metrics.json")):
-        data = json.loads(path.read_text(encoding="utf-8"))
+        data = with_latency_breakdown(json.loads(path.read_text(encoding="utf-8")))
         run_id = path.name.removesuffix(".metrics.json")
         runs.append({"run_id": run_id, **{k: v for k, v in data.items()
                                         if k != "requests"}})
@@ -123,15 +158,15 @@ def export_report(directory):
     lines = ["# Pipeline metrics", "",
              "Refresh with `.venv/bin/python -m app.metrics` from the project directory.",
              "", "Blank CSV cells and ? below mean unknown. Token sums include known usage only; zero with unknown requests does not establish zero usage. Rates cover each run only.",
-             "", "| Run | File | Status | Requests | Failed | Input tokens | Output tokens | Unknown-usage requests | Seconds | Avg request seconds | Cost USD |",
-             "|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|"]
+             "", "| Run | File | Status | Requests | Failed | Input tokens | Output tokens | Unknown-usage requests | Elapsed seconds | Latency seconds | Avg successful request seconds | Cost USD |",
+             "|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|"]
     for row in runs:
         def cell(key):
             value = row.get(key)
             return str(value).replace("|", "/").replace("\n", " ") if value is not None else "?"
         lines.append("| " + " | ".join(cell(key) for key in (
             "run_id", "source_name", "status", "request_count", "failed_requests",
-            "input_tokens", "output_tokens", "usage_unknown_requests", "total_seconds",
+            "input_tokens", "output_tokens", "usage_unknown_requests", "total_seconds", "latency_seconds",
             "avg_seconds_per_request", "cost_usd")) + " |")
     for row in runs:
         if row.get("error"):

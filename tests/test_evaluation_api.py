@@ -51,6 +51,20 @@ class EvaluationWorkflowTests(unittest.TestCase):
         self.assertTrue(saved.json()["pyramid"]["question"].endswith("?"))
         return benchmark_id
 
+    def test_benchmark_owner_can_download_powerpoint_for_a_method_run(self):
+        benchmark_id = self.benchmark()
+        url = f"/api/evaluation/benchmarks/{benchmark_id}"
+        run_id = self.client.get(url).json()["rows"][0]["run_id"]
+        export = f"{url}/plan/{run_id}/powerpoint"
+        response = self.client.get(export)
+        self.assertEqual(response.status_code, 200)
+        deck = Presentation(io.BytesIO(response.content))
+        text = "\n".join(shape.text for slide in deck.slides for shape in slide.shapes if shape.has_text_frame)
+        self.assertIn("Think first", text)
+        self.assertIn("S1.1", text)
+        self.owner = 8
+        self.assertEqual(self.client.get(export).status_code, 404)
+
     def test_blind_ratings_unlock_only_after_every_reviewer_submits(self):
         benchmark_id = self.benchmark()
         created = self.client.post("/api/evaluation/reviews", json={
@@ -120,6 +134,25 @@ class EvaluationWorkflowTests(unittest.TestCase):
         self.assertEqual([item["deepseek_flash_attempts_without_usage"] for item in saved], [0, 0, 1, 1, 0])
         self.assertEqual([float(item[off_peak]) if item[off_peak] else None for item in exported],
                          [item[off_peak] for item in saved])
+
+    def test_powerpoint_download_starts_with_the_saved_puzzle_and_retains_source_text(self):
+        run_id = "saved-puzzle"
+        (Path(self.directory.name) / f"{run_id}.json").write_text(json.dumps({
+            "source_name": "recurrence.pptx",
+            "pyramid": {"question": "Can a detour shorten a route?", "setup": "Make a prediction."},
+            "slides": [{"title": "What changes?", "content": [{"text": "D = min(D, A + B)", "source_id": "S7.6"}]}],
+        }), encoding="utf-8")
+        url = f"/api/history/{run_id}"
+        self.assertEqual(self.client.get(url).json()["slides"][0]["kind"], "opening")
+        response = self.client.get(url + "/powerpoint")
+        self.assertEqual(response.status_code, 200)
+        self.assertIn('filename="recurrence-deckly.pptx"', response.headers["content-disposition"])
+        deck = Presentation(io.BytesIO(response.content))
+        pages = ["\n".join(shape.text for shape in slide.shapes if shape.has_text_frame) for slide in deck.slides]
+        self.assertEqual(len(pages), 2)
+        self.assertIn("Make a prediction.", pages[0])
+        self.assertIn("D = min(D, A + B)", pages[1])
+        self.assertIn("S7.6", pages[1])
 
     def test_exactly_repeated_upload_is_detected_by_content_hash(self):
         payload = b"same uploaded presentation"

@@ -4,6 +4,7 @@ import hashlib
 import io
 import json
 import logging
+import math
 import random
 import re
 import secrets
@@ -21,8 +22,12 @@ from fastapi.responses import Response
 from pydantic import BaseModel, Field, ValidationError
 
 from app import llm
+from app.metrics import with_latency_breakdown
 from app.pipeline.extract import SUPPORTED_EXTENSIONS, extract
 from app.pipeline.run_deck import APPROACHES
+from app.pptx_export import powerpoint_attachment, powerpoint_download
+from app.slide_composition import METHODS as COMPOSITION_METHODS
+from evaluation.compose_benchmark import composition_csv, fixed_plan, run_composition
 from evaluation.pricing import deepseek_flash_estimate
 from evaluation.run_all import run, utc_now, write_results_csv
 
@@ -31,6 +36,7 @@ SAMPLE = llm.ROOT / "samples" / "Week_08_Floyd_Warshall_and_Johnson_APSP.pptx"
 MAX_UPLOAD = 30 * 1024 * 1024
 WORKER = ThreadPoolExecutor(max_workers=1, thread_name_prefix="deckly-evaluation")
 ACTIVE = set()
+COMPOSITION_ACTIVE = set()
 JOB_LOCK = Lock()
 LOGGER = logging.getLogger(__name__)
 LEVELS = {"full", "partial", "missing"}
@@ -144,12 +150,19 @@ def execute_job(path, deck, args, state):
         with JOB_LOCK:
             write_json(path / "job.json", state)
 
+    def on_rate_limit_wait(provider, delay):
+        label = provider.title()
+        state["message"] = (f"{label} rate limit reached. Retrying in {math.ceil(delay)} seconds."
+                            if delay is not None else f"Retrying {label}…")
+        with JOB_LOCK:
+            write_json(path / "job.json", state)
+
     try:
         state.update(status="running", message="Reading the selected slides…")
         with JOB_LOCK:
             write_json(path / "job.json", state)
         _, rows = run(args, benchmark_id=state["id"], source_name=state["source_name"],
-                      on_source=save_source, on_run=on_run)
+                      on_source=save_source, on_run=on_run, on_rate_limit_wait=on_rate_limit_wait)
         failed = sum(row["status"] not in {"success", "fallback"} for row in rows)
         state.update(status="finished", message=f"{len(rows)} results · {failed} failed")
     except (OSError, ValueError) as exc:
@@ -300,7 +313,7 @@ def review_results(db, study_id, manifest):
                   for key in ("answers", "concepts", "dependencies", "grouping", "fidelity", "curiosity")}
         topic = manifest["topics"][task["topic"]]
         results.append({"topic": topic["title"], "slides": topic["slides"], "method": task["method"],
-                        "counts": counts, "ratings": details, "metrics": task["metrics"]})
+                        "counts": counts, "ratings": details, "metrics": with_latency_breakdown(task["metrics"])})
     return {"title": manifest["title"], "model": manifest["model"], "results": results}
 
 
@@ -332,6 +345,7 @@ def build_router(output_root, current_user):
         except ValidationError as exc:
             raise HTTPException(400, "Check the slide range, methods, and benchmark settings.") from exc
         validate_benchmark(options)
+        retry_wait_limit = llm.rate_limit_wait_budget()
         if options.sample and not SAMPLE.is_file():
             raise HTTPException(404, "The APSP sample is unavailable. Upload a PowerPoint file.")
         extension = Path(file.filename or "").suffix.casefold() if file else ""
@@ -363,7 +377,8 @@ def build_router(output_root, current_user):
         args = SimpleNamespace(deck=deck, output=output, slides=tuple(state["slides"]), methods=options.methods,
                                provider=options.provider, model=state["model"], endpoint=options.endpoint or None,
                                max_output_tokens=options.max_output_tokens, repeats=options.repeats,
-                               planner_ab=options.planner_ab and options.methods != ["local"], timeout=45, retry_wait_limit=5)
+                               planner_ab=options.planner_ab and options.methods != ["local"], timeout=45,
+                               retry_wait_limit=retry_wait_limit)
         WORKER.submit(execute_job, path, deck, args, dict(state))
         return state
 
@@ -373,7 +388,7 @@ def build_router(output_root, current_user):
         state = batch_summary(path)
         report = path / "results.json"
         rows = read_json(report) if state["status"] == "finished" and report.exists() else []
-        return {**state, "rows": [{**row, **deepseek_flash_estimate(row)} for row in rows]}
+        return {**state, "rows": [{**with_latency_breakdown(row), **deepseek_flash_estimate(row)} for row in rows]}
 
     @router.get("/benchmarks/{batch_id}/results.csv")
     def benchmark_csv(batch_id: str, user=Depends(current_user)):
@@ -386,16 +401,111 @@ def build_router(output_root, current_user):
         return Response(stream.getvalue(), media_type="text/csv",
                         headers={"Content-Disposition": f'attachment; filename="deckly-benchmark-{batch_id}.csv"'})
 
-    @router.get("/benchmarks/{batch_id}/plan/{run_id}")
-    def benchmark_plan(batch_id: str, run_id: str, user=Depends(current_user)):
+    def saved_benchmark_run(batch_id, run_id, user):
         path, output = batch_path(output_root(), user["id"], batch_id)
         rows = read_json(path / "results.json") if (path / "results.json").exists() else []
         row = next((item for item in rows if item["run_id"] == run_id and item["status"] in {"success", "fallback"}), None)
         if row is None:
             raise HTTPException(404, "Saved plan not found.")
+        return path, output, row
+
+    @router.get("/benchmarks/{batch_id}/plan/{run_id}/powerpoint")
+    def benchmark_powerpoint(batch_id: str, run_id: str, user=Depends(current_user)):
+        path, output, row = saved_benchmark_run(batch_id, run_id, user)
+        target = output / f"{run_id}.json"
+        if row["phase"] != "methods" or not target.is_file():
+            raise HTTPException(404, "This benchmark run has no exported study slides.")
+        snapshot = path / "source.json"
+        result = fixed_plan(read_json(target), read_json(snapshot) if snapshot.exists() else None)
+        if not result.get("slides"):
+            raise HTTPException(404, "This benchmark run has no exported study slides.")
+        source = Path(result.get("source_name") or "study-slides").stem
+        return powerpoint_download(result, f"{source}-{row['approach']}-{run_id[:8]}.pptx")
+
+    def composition_files(batch_id, run_id, user):
+        path, output, row = saved_benchmark_run(batch_id, run_id, user)
+        source = output / f"{run_id}.json"
+        if row["phase"] != "methods" or not source.is_file():
+            raise HTTPException(404, "This run has no study slides.")
+        return path, source, row, path / "composition" / run_id
+
+    @router.get("/benchmarks/{batch_id}/plan/{run_id}/composition")
+    def composition_status(batch_id: str, run_id: str, user=Depends(current_user)):
+        _, _, _, folder = composition_files(batch_id, run_id, user)
+        state = folder / "job.json"
+        report = folder / "results.json"
+        with JOB_LOCK:
+            job = read_json(state) if state.exists() else {}
+            if folder in COMPOSITION_ACTIVE:
+                return {"status": "running", "message": job.get("message", "Composing slides…")}
+        if job.get("status") == "failed":
+            return job
+        if report.exists():
+            return {"status": "finished", "rows": read_json(report)}
+        if job.get("status") == "running":
+            return {"status": "interrupted", "message": "The server stopped during composition."}
+        return {"status": "ready"}
+
+    @router.post("/benchmarks/{batch_id}/plan/{run_id}/composition", status_code=202)
+    def start_composition(batch_id: str, run_id: str, user=Depends(current_user)):
+        path, source, row, folder = composition_files(batch_id, run_id, user)
+        provider, model = row["benchmark_provider"], row["benchmark_model"]
+        if (not llm.providers_status().get(provider) or not model or model in {"Local-only", "openrouter/free", "openrouter/auto"}
+                or (provider == "openrouter" and not row["benchmark_endpoint"])):
+            raise HTTPException(400, "Use a benchmark with a configured, pinned model to compare all slide methods.")
+        pin = llm.PinnedModel(provider, model, row["benchmark_endpoint"],
+                              max_output_tokens=row.get("max_output_tokens"),
+                              retry_wait_limit=llm.rate_limit_wait_budget())
+        job = folder / "job.json"
+
+        def record(status, message):
+            write_json(job, {"status": status, "message": message})
+
+        def execute():
+            try:
+                snapshot = path / "source.json"
+                result = fixed_plan(read_json(source), read_json(snapshot) if snapshot.exists() else None)
+                run_composition(result, folder, pin, on_wait=lambda name, delay: record(
+                    "running", f"{name.title()} rate limit. Retrying in {math.ceil(delay)} seconds."
+                    if delay is not None else "Retrying slide composition…"))
+                record("finished", "Slide composition complete.")
+            except Exception:
+                LOGGER.exception("Slide composition failed for run %s", run_id)
+                record("failed", "Could not compare the slide composition methods.")
+            finally:
+                with JOB_LOCK:
+                    COMPOSITION_ACTIVE.discard(folder)
+
+        with JOB_LOCK:
+            if folder in COMPOSITION_ACTIVE:
+                raise HTTPException(409, "Slide composition is already running for this plan.")
+            record("running", "Preparing slide composition…")
+            COMPOSITION_ACTIVE.add(folder)
+        WORKER.submit(execute)
+        return {"status": "running", "message": "Preparing slide composition…"}
+
+    @router.get("/benchmarks/{batch_id}/plan/{run_id}/composition/{artifact}")
+    def composition_download(batch_id: str, run_id: str, artifact: str, user=Depends(current_user)):
+        _, _, row, folder = composition_files(batch_id, run_id, user)
+        report = folder / "results.json"
+        if not report.is_file():
+            raise HTTPException(404, "Slide composition results are unavailable.")
+        if artifact == "results.csv":
+            return Response(composition_csv(read_json(report)), media_type="text/csv",
+                            headers={"Content-Disposition": 'attachment; filename="deckly-composition.csv"'})
+        files = {f"{method}.pptx" for method in COMPOSITION_METHODS}
+        if artifact not in files or not any(item.get("artifact") == artifact for item in read_json(report)):
+            raise HTTPException(404, "This PowerPoint is unavailable.")
+        source_name = Path(row.get("source_name") or "study-slides").stem
+        return powerpoint_attachment((folder / artifact).read_bytes(), f"{source_name}-{artifact}")
+
+    @router.get("/benchmarks/{batch_id}/plan/{run_id}")
+    def benchmark_plan(batch_id: str, run_id: str, user=Depends(current_user)):
+        path, output, row = saved_benchmark_run(batch_id, run_id, user)
         if row["phase"] == "methods":
             plan = read_json(output / f"{run_id}.json")
-            return {"plan_text": plan["plan_text"], "pyramid": plan.get("pyramid")}
+            return {"plan_text": plan["plan_text"], "pyramid": plan.get("pyramid"),
+                    "has_study_slides": bool(plan.get("slides"))}
         suffix = f"-{row['max_output_tokens']}" if row["requested_planner"] == "llm" and row.get("max_output_tokens") else ""
         planner_file = path / f"planner-{row['requested_planner']}{suffix}.txt"
         if not planner_file.exists():

@@ -37,13 +37,17 @@
       <div id="result-tree"></div>
     </details>
     <section id="result-slides" hidden aria-label="Transformed lecture slides">
-      <div id="slide-dots" class="slide-dots" aria-label="Choose a slide"></div>
+      <div class="slide-toolbar">
+        <div id="slide-dots" class="slide-dots" aria-label="Choose a slide"></div>
+        <a id="download-powerpoint" hidden download>Download PowerPoint</a>
+      </div>
       <div class="slide-viewer">
         <button id="previous-slide" class="slide-nav-arrow previous" type="button" aria-label="Previous slide">&#8592;</button>
         <article class="slide-card" aria-live="polite">
           <p id="slide-topic" class="slide-topic"></p>
           <p id="slide-subtopic" class="slide-subtopic"></p>
           <h2 id="slide-title"></h2>
+          <p id="slide-setup" class="slide-setup" hidden></p>
           <div id="slide-content" class="slide-content"></div>
         </article>
         <button id="next-slide" class="slide-nav-arrow next" type="button" aria-label="Next slide">&#8594;</button>

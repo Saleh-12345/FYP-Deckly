@@ -1,13 +1,16 @@
 """LLM calls with bounded retries, provider fallback and a disk cache."""
 import hashlib
 import json
+import math
 import os
+import random
 import re
 import time
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 
 import httpx
@@ -53,6 +56,7 @@ LANES = {"deck": ["openrouter", "gemini", "groq", "mistral", "opencode"],
 ACTIVE_STATS = ContextVar("llm_stats", default=None)
 PINNED = ContextVar("llm_endpoint", default=None)
 TRIES = 2  # attempts per provider before moving to the next one
+DEFAULT_RATE_LIMIT_WAIT_SECONDS = 900
 
 
 class LLMError(Exception):
@@ -67,6 +71,10 @@ class ModelMismatch(LLMError):
     pass
 
 
+class TruncatedOutput(LLMError):
+    pass
+
+
 @dataclass(frozen=True)
 class PinnedModel:
     provider: str
@@ -74,7 +82,14 @@ class PinnedModel:
     endpoint: str | None = None
     timeout: float = 45
     max_output_tokens: int | None = None
-    retry_wait_limit: float = 5
+    retry_wait_limit: float = DEFAULT_RATE_LIMIT_WAIT_SECONDS
+
+
+def rate_limit_wait_budget():
+    budget = float(os.getenv("LLM_RATE_LIMIT_WAIT_SECONDS", DEFAULT_RATE_LIMIT_WAIT_SECONDS))
+    if not math.isfinite(budget) or budget < 0:
+        raise ValueError("LLM_RATE_LIMIT_WAIT_SECONDS must be finite and nonnegative.")
+    return budget
 
 
 @contextmanager
@@ -222,12 +237,15 @@ def _call(name, text, as_json):
     }
     try:
         result = _send(name, text, as_json, record)
+        if (record.get("finish_reason") or "").lower() in {"length", "max_tokens"}:
+            record["status"] = "truncated"
+            raise TruncatedOutput("Model output reached its token limit.")
         record["status"] = "success" if result[0].strip() else "empty_response"
         return result
     except httpx.HTTPStatusError as exc:
         record["http_status"] = exc.response.status_code
         try:
-            record["error"] = exc.response.json().get("error", {}).get("message", "")[:2000]
+            record["error"] = str(exc.response.json().get("error", {}).get("message") or "")[:2000]
         except (ValueError, AttributeError):
             record["error"] = "Provider returned an unreadable error body."
         record["rate_limit_headers"] = rate_headers(exc.response)
@@ -243,8 +261,31 @@ def _call(name, text, as_json):
             stats.setdefault("requests", []).append(record)
 
 
-def _wait_before_retry(delay, reason):
+def _retry_after(response, error):
+    header = response.headers.get("Retry-After", "")
+    try:
+        delay = float(header)
+    except ValueError:
+        try:
+            delay = (parsedate_to_datetime(header).astimezone(timezone.utc) - datetime.now(timezone.utc)).total_seconds()
+        except (ValueError, TypeError, OverflowError):
+            delay = None
+    if delay is not None and math.isfinite(delay):
+        return max(0.0, delay)
+    details = error.get("details")
+    for detail in details if isinstance(details, list) else []:
+        if isinstance(detail, dict) and detail.get("@type") == "type.googleapis.com/google.rpc.RetryInfo":
+            match = re.fullmatch(r"(\d+(?:\.\d+)?)s", str(detail.get("retryDelay")))
+            if match and math.isfinite(delay := float(match[1])):
+                return delay
+    return None
+
+
+def _wait_before_retry(delay, reason, provider=None):
     stats = ACTIVE_STATS.get()
+    notify = (stats or {}).get("on_rate_limit_wait") if reason == "rate_limit" else None
+    if notify:
+        notify(provider, delay)
     started = time.perf_counter()
     time.sleep(delay)
     if stats is not None:
@@ -253,22 +294,31 @@ def _wait_before_retry(delay, reason):
             "reason": reason,
             "stage": stats.get("_stage", {}).get("name"),
         })
+    if notify:
+        notify(provider, None)
 
 
 def _try_providers(text, lane, as_json, skip=()):
     errors, have_key = [], False
     too_large = False
     pinned = PINNED.get()
+    stats = ACTIVE_STATS.get() or {}
+    budget = pinned.retry_wait_limit if pinned else rate_limit_wait_budget()
+    remaining_wait = budget - sum(wait["seconds"] for wait in stats.get("retry_waits", [])
+                                  if wait["reason"] == "rate_limit")
     for name in [pinned.provider] if pinned else LANES[lane]:
         if not os.getenv(PROVIDERS[name]["key"], ""):
             continue
         have_key = True
         if name in skip:
             continue
-        for attempt in range(TRIES):
+        attempts = 0
+        backoff = 2
+        while attempts < TRIES:
             try:
                 out, tokens = _call(name, text, as_json)
                 if not out.strip():
+                    attempts += 1
                     _note(ACTIVE_STATS.get(), name, tokens)
                     errors.append(f"{name}: model returned no answer text")
                     continue
@@ -276,37 +326,48 @@ def _try_providers(text, lane, as_json, skip=()):
             except httpx.HTTPStatusError as e:
                 code = e.response.status_code
                 detail = ""
+                error = {}
                 try:
                     payload = e.response.json()
-                    error = payload.get("error", {}) if isinstance(payload, dict) else {}
-                    detail = str(error.get("message", "")) if isinstance(error, dict) else ""
+                    if isinstance(payload, dict) and isinstance(payload.get("error"), dict):
+                        error = payload["error"]
+                    detail = str(error.get("message", ""))
                     if not detail:
-                        detail = str(error.get("error", "")) if isinstance(error, dict) else ""
+                        detail = str(error.get("error", ""))
                 except (ValueError, AttributeError):
                     detail = e.response.text.strip()
-                if detail:
-                    detail = " - " + detail[:500]
-                errors.append(f"{name}: HTTP {code}{detail}")
+                provider_error = f"{name}: HTTP {code}" + (f" - {detail[:500]}" if detail else "")
                 if code == 413:
                     too_large = True
-                if code == 429 and attempt + 1 < TRIES:
-                    retry_after = e.response.headers.get("Retry-After", "")
-                    try:
-                        delay = float(retry_after)
-                    except ValueError:
-                        delay = 60 if name == "groq" else 5
-                    if 0 <= delay <= (pinned.retry_wait_limit if pinned else 120):
-                        _wait_before_retry(delay, "rate_limit")
-                        continue
-                    break
-                if code in (500, 502, 503, 504) and attempt + 1 < TRIES:
+                if code == 429:
+                    if "request too large" in detail.lower() or error.get("code") == "insufficient_quota":
+                        errors.append(provider_error)
+                        break
+                    delay = _retry_after(e.response, error)
+                    if delay is None:
+                        delay = backoff + random.uniform(0, 1)
+                        backoff = min(backoff * 2, 60)
+                    delay = max(1.0, delay)
+                    if delay > remaining_wait:
+                        errors.append(f"{provider_error} (retry in {delay:g}s exceeds remaining wait budget).")
+                        break
+                    remaining_wait -= delay
+                    _wait_before_retry(delay, "rate_limit", name)
+                    continue
+                attempts += 1
+                errors.append(provider_error)
+                if code in (500, 502, 503, 504) and attempts < TRIES:
                     _wait_before_retry(5, "http_error")
                     continue
                 break
+            except TruncatedOutput as e:
+                errors.append(f"{name}: {e}")
+                break
             except (httpx.TransportError, KeyError, IndexError, TypeError, ValueError) as e:
+                attempts += 1
                 detail = str(e) if isinstance(e, httpx.TransportError) else type(e).__name__
                 errors.append(f"{name}: {type(e).__name__} - {detail}")
-                if attempt + 1 < TRIES:
+                if attempts < TRIES:
                     _wait_before_retry(2, "transport_or_response_error")
                     continue
                 break

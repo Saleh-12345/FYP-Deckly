@@ -223,13 +223,15 @@ function renderMetrics(batch, methods, compare) {
       const source = node("a", "Official DeepSeek pricing");
       source.href = "https://api-docs.deepseek.com/quick_start/pricing/";
       pricing.append(source);
-      body.append(download, pricing);
+      const timing = node("p", "Elapsed time includes all attempts and waits. Latency shows completed work, excluding failed attempts and retry waits.", "muted");
+      body.append(download, pricing, timing);
     }
     for (const [phase, heading] of [["methods", "Method runs"], ["planner_ab", "Slide-plan comparison"]]) {
       const runs = reports.filter(row => row.phase === phase);
       if (!runs.length) continue;
       body.append(node("h3", heading));
-      body.append(table(["Run", "Status", "Time", "Attempts", "Input tokens", "Output tokens",
+      body.append(table(["Run", "Status", "Latency", "Elapsed", "Rate-limit wait", "Failed attempt time",
+        "Attempts", "Input tokens", "Output tokens",
         "Prompt bytes", "Cost", "Expected DeepSeek cost (PKR)", "Source IDs", "Formulas", "Defined terms", "Slowest stage", "Plan"], runs.map(row => {
         const open = row.status !== "failed" ? button("Compare", () => compare(row.run_id)) : "—";
         const quality = row.quality;
@@ -240,19 +242,21 @@ function renderMetrics(batch, methods, compare) {
           const stages = node("ul");
           for (const [stage, detail] of Object.entries(row.stages)) {
             stages.append(node("li", `${stage.replaceAll("_", " ")} · ${seconds(detail.seconds)}. ` +
-              `Provider ${seconds(detail.provider_seconds)}, retry wait ${seconds(detail.retry_wait_seconds)}, local ${seconds(detail.local_seconds)}.`));
+              `Successful model calls ${seconds(detail.successful_request_seconds)}, failed attempts ${seconds(detail.failed_request_seconds)}, ` +
+              `retry wait ${seconds(detail.retry_wait_seconds)}, local ${seconds(detail.local_seconds)}.`));
           }
           bottleneck.append(stages);
         }
         const tokens = value => row.usage_unknown_requests ? (value ? `${value} (partial)` : "Unknown") : value;
-        const outcome = row.status === "failed" && row.rate_limited_requests ? "Rate limited" : row.status;
+        const outcome = row.status === "failed" && row.requests?.at(-1)?.http_status === 429 ? "Rate limited" : row.status;
         const failed = row.error || row.planner_fallback;
         const statusCell = failed ? node("details") : outcome;
         if (failed) statusCell.append(node("summary", outcome), node("p", failed));
         const estimate = row.deepseek_flash_expected_pkr == null ? "Unknown"
           : `PKR ${row.deepseek_flash_expected_pkr.toFixed(6)} · ${row.deepseek_flash_pricing_period}` +
             (row.deepseek_flash_attempts_without_usage ? " (partial)" : "");
-        return [label, statusCell, seconds(row.total_seconds), row.request_count,
+        return [label, statusCell, seconds(row.latency_seconds), seconds(row.total_seconds),
+          seconds(row.rate_limit_wait_seconds), seconds(row.failed_request_seconds), row.request_count,
           tokens(row.input_tokens), tokens(row.output_tokens), row.prompt_bytes,
           row.cost_usd == null ? "Unknown" : `$${row.cost_usd}`, estimate,
           quality ? `${quality.placed_units}/${quality.source_units}` : "—",
@@ -279,6 +283,36 @@ function pyramidMarkup(tree) {
   if (list.childElementCount) content.append(list);
   if (tree.ids?.length) content.append(sourceReferences(tree.ids));
   return content;
+}
+
+function compositionMarkup(report, url) {
+  const link = node("a", "Download composition CSV");
+  link.href = apiRoot + url + "/results.csv";
+  const ratio = (value, total) => value == null ? "—" : (total ? `${value}/${total}` : "—");
+  const rows = report.rows.map(row => {
+    const quality = row.quality;
+    let artifact = "—";
+    if (row.artifact) {
+      artifact = node("a", "PowerPoint");
+      artifact.href = apiRoot + url + "/" + row.artifact;
+      artifact.setAttribute("aria-label", `Download ${row.label} PowerPoint`);
+    }
+    const name = node("div", row.label);
+    if (row.error) {
+      const error = node("details");
+      error.append(node("summary", "Failed"), node("p", row.error));
+      name.append(error);
+    }
+    return [name, artifact, quality?.slides ?? "—", seconds(row.latency_seconds),
+      row.request_count && row.usage_unknown_requests ? "Partial" : (row.total_tokens ?? "—"),
+      ratio(quality?.source_in_notes_or_on_slide, quality?.source_units),
+      ratio(quality?.source_on_slide, quality?.source_units),
+      ratio(quality?.images_embedded, quality?.images),
+      ratio(quality?.images_with_same_page_context, quality?.images),
+      quality?.image_bounds_violations ?? "—", row.model_sections_repaired ?? "—"];
+  });
+  return [link, table(["Method", "Slides file", "Slides", "Latency", "Tokens", "Source in slides or notes",
+    "Source visible", "Images embedded", "Images with same-page text", "Image region violations", "Rule repairs"], rows)];
 }
 
 function initializeComparison(methods) {
@@ -315,6 +349,41 @@ function initializeComparison(methods) {
     selects.right.focus({preventScroll: true});
   }
 
+  async function renderComposition(run, article, current) {
+    if (run.phase !== "methods") {
+      article.replaceChildren(node("p", "Select a question-pyramid method to compare its slide layouts."));
+      return;
+    }
+    const url = `/benchmarks/${batch.id}/plan/${run.run_id}/composition`;
+    const refresh = async start => {
+      const status = node("p", start ? "Starting slide composition…" : "Checking available comparisons…", "muted");
+      status.setAttribute("role", "status");
+      article.replaceChildren(status);
+      try {
+        let result = await request(url, start ? {method: "POST"} : {});
+        while (result.status === "running" && current === revision) {
+          status.textContent = result.message;
+          await new Promise(resolve => setTimeout(resolve, 1500));
+          if (current === revision) result = await request(url);
+        }
+        if (current !== revision) return;
+        const compareLayouts = button(result.status === "finished" ? "Rerun layout benchmark" : "Benchmark layouts",
+          () => refresh(true));
+        if (result.status === "finished") {
+          article.replaceChildren(...compositionMarkup(result, url), compareLayouts);
+        } else {
+          status.textContent = result.message || "Compare slide layouts using this same saved question plan.";
+          article.replaceChildren(status, compareLayouts);
+        }
+      } catch (error) {
+        if (current !== revision) return;
+        status.textContent = error.message;
+        article.append(button("Back to layout results", () => refresh(false)));
+      }
+    };
+    await refresh(false);
+  }
+
   async function render() {
     const current = ++revision;
     const showingMetrics = mode === "metrics";
@@ -332,14 +401,25 @@ function initializeComparison(methods) {
     await Promise.all(Object.entries(selects).map(async ([side, select]) => {
       const title = $("comparison-name-" + side);
       const article = $("comparison-content-" + side);
+      const download = $("comparison-download-" + side);
       const run = available.find(row => row.run_id === select.value);
       $("comparison-pane-" + side).hidden = !run;
+      download.hidden = true;
       if (!run) return;
       title.textContent = runLabel(methods, run);
       article.replaceChildren(node("p", "Loading plan…", "muted"));
       try {
         const plan = await getPlan(run.run_id);
         if (current !== revision) return;
+        if (plan.has_study_slides) {
+          download.href = `${apiRoot}/benchmarks/${batch.id}/plan/${run.run_id}/powerpoint`;
+          download.setAttribute("aria-label", `Download PowerPoint for ${title.textContent}`);
+          download.hidden = false;
+        }
+        if (mode === "composition") {
+          await renderComposition(run, article, current);
+          return;
+        }
         article.replaceChildren(mode === "plan" ? node("pre", plan.plan_text) : pyramidMarkup(plan.pyramid));
         article.scrollTop = 0;
       } catch (error) {
@@ -487,7 +567,7 @@ function renderQuality(result, studyId, methods) {
   for (const [topic, rows] of grouped) {
     container.append(node("h3", topic));
     container.append(table(["Method", "Strong opening puzzle", "Questions fully answered", "Concepts covered", "Dependencies met",
-      "Strong grouping", "Major error ratings", "Benchmark time", "Evidence"], rows.map(row => {
+      "Strong grouping", "Major error ratings", "Benchmark latency", "Evidence"], rows.map(row => {
       const notes = node("details");
       notes.append(node("summary", "Ratings and notes"));
       for (const rating of row.ratings) {
@@ -499,7 +579,7 @@ function renderQuality(result, studyId, methods) {
       link.href = "Engineering.html?" + comparison.toString() + "#compare";
       return [link, ratio(row.counts.curiosity, "strong"), ratio(row.counts.answers, "full"), ratio(row.counts.concepts, "full"),
         ratio(row.counts.dependencies, "met"), ratio(row.counts.grouping, "strong"),
-        ratio(row.counts.fidelity, "major"), seconds(row.metrics.total_seconds), notes];
+        ratio(row.counts.fidelity, "major"), seconds(row.metrics.latency_seconds), notes];
     })));
   }
 }

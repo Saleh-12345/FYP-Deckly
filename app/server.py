@@ -15,10 +15,12 @@ from pydantic import BaseModel, Field
 
 from app import accounts
 from app.evaluation_api import build_router
-from app.metrics import save_metrics, summarize
+from app.metrics import save_metrics, summarize, with_latency_breakdown
 from app.llm import LLMError, providers_status
 from app.pipeline.extract import SUPPORTED_EXTENSIONS
-from app.pipeline.run_deck import NotBuilt, run_deck
+from app.pipeline.run_deck import NotBuilt, run_deck, study_slides
+from app.pptx_export import powerpoint_download
+from app.slide_composition import compose, lesson_cards
 
 ROOT = Path(__file__).resolve().parent.parent
 OUTPUTS = ROOT / "data" / "outputs"
@@ -118,7 +120,7 @@ def metrics():
             item = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             continue
-        runs.append({"run_id": path.name.removesuffix(".metrics.json"), **item})
+        runs.append({"run_id": path.name.removesuffix(".metrics.json"), **with_latency_breakdown(item)})
     runs.sort(key=lambda item: item.get("started_at", ""), reverse=True)
     return {"runs": runs}
 
@@ -156,8 +158,7 @@ def history():
     return {"runs": runs}
 
 
-@app.get("/api/history/{run_id}")
-def history_result(run_id: str):
+def _saved_result(run_id: str):
     if not re.fullmatch(r"[A-Za-z0-9_.-]+", run_id) or run_id in {".", ".."}:
         raise HTTPException(404, "Saved transformation not found.")
     path = (OUTPUTS / f"{run_id}.json").resolve()
@@ -169,7 +170,24 @@ def history_result(run_id: str):
         raise HTTPException(404, "Saved transformation could not be read.")
     if not result.get("slides"):
         raise HTTPException(404, "This saved run has no slide cards.")
+    result["slides"] = study_slides(result)
     return result
+
+
+def _with_lesson(result):
+    scenes, _ = compose(result, "rules", {})
+    return {**result, "lesson_slides": lesson_cards(scenes, include_notes=True)}
+
+
+@app.get("/api/history/{run_id}")
+def history_result(run_id: str):
+    return _with_lesson(_saved_result(run_id))
+
+
+@app.get("/api/history/{run_id}/powerpoint")
+def download_powerpoint(run_id: str, user=Depends(current_user)):
+    result = _saved_result(run_id)
+    return powerpoint_download(result, result.get("source_name") or "study-slides")
 
 
 @app.post("/api/run")
@@ -205,7 +223,8 @@ def run(file: UploadFile = File(...), approach: str = Form("single")):
             outcome["error"] = str(e)
             raise HTTPException(502, str(e))
         finally:
-            save_metrics(OUTPUTS, run_id, {**summarize(stats, time.perf_counter() - started), **outcome})
+            metrics = summarize(stats, time.perf_counter() - started)
+            save_metrics(OUTPUTS, run_id, with_latency_breakdown({**metrics, **outcome}))
     result["run_id"] = run_id
     result["source_name"] = Path(file.filename).name
     result["transformed_at"] = datetime.now(timezone.utc).isoformat()
@@ -218,7 +237,7 @@ def run(file: UploadFile = File(...), approach: str = Form("single")):
         "source_sha256": source_hash.hexdigest(),
     }
     (OUTPUTS / f"{run_id}.meta.json").write_text(json.dumps(history_item, ensure_ascii=False), encoding="utf-8")
-    return result
+    return _with_lesson(result)
 
 
 # Keep this last so it doesn't shadow the /api routes.

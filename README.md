@@ -223,7 +223,17 @@ http://localhost:8000/docs
 
 `/docs` opens the interactive FastAPI API documentation.
 
+On Results, **Download PowerPoint** exports the saved study slides as an editable deck. It places the opening question and prediction before the source material and paginates long content.
+
 ## Evaluation
+
+The [mid-defense pilot](docs/mid-defense-pilot.md) includes the preparation commands, answer key, and comparison protocol for two sample lessons.
+
+Build the editable CS mid-defense presentation and worked examples with `.venv/bin/python -m evaluation.defense_deck`. The packet uses saved benchmark results and labels provider failures. It keeps the edited worked lessons separate from automatic study exports.
+
+In **Compare plans → Slide composition**, select a saved run and compare the linear export with Rules, Single prompt, and Hybrid. All four start from the same question plan. Rules selects source excerpts and assigns layouts locally. Single prompt selects evidence and layouts for the full plan. Hybrid sends the rules draft for sections with images or many candidate facts. The benchmark pins the same model for both model methods and provides editable PowerPoints and a CSV.
+
+The default PowerPoint download uses Rules. It gives source images their own space alongside or above text from the same original slide when available. The renderer preserves aspect ratio and keeps the original source text in speaker notes. The comparison reports visible-source coverage separately from coverage that includes notes, along with image retention, same-page context, latency, and token usage.
 
 Open **Engineering → Evaluation → Compare plans** to put two runs from the same benchmark side by side. The question pyramids appear first, with controls for the full slide plans and metrics. **Run benchmark** lets you upload a supported file or select an APSP sample section, then choose the methods and an explicit model. For DOCX, use range 1–1; PDF ranges refer to pages. Older saved runs keep their original questions.
 
@@ -239,9 +249,11 @@ To reproduce the Floyd–Warshall subsection comparison with a configured Gemini
   --max-output-tokens 1800 --repeats 3 --planner-ab
 ```
 
-Every method receives the same extracted slide IDs and uses the local slide-plan renderer. The benchmark bypasses Deckly's response cache, pins every generative call and checks the returned model ID. Local-only makes no generative calls. For OpenRouter, pass an explicit model and `--endpoint` to restrict routing to one provider. A model mismatch or provider failure produces a failed row.
+Every method receives the same extracted slide IDs and uses the local slide-plan renderer. The benchmark bypasses Deckly's response cache, pins every generative call and checks the returned model ID. Local-only makes no generative calls. For OpenRouter, pass an explicit model and `--endpoint` to restrict routing to one provider. Temporary rate limits retry the same request using the provider's retry delay or exponential backoff. Each run can wait up to 900 seconds by default. Set `LLM_RATE_LIMIT_WAIT_SECONDS` for Home and Evaluation, or pass `--retry-wait-limit` in the benchmark CLI.
 
 `--planner-ab` also times the local and LLM planners on the same saved question tree. Benchmark results appear in **Engineering** and in `data/outputs/benchmarks/<benchmark-id>/summary.csv`, `results.csv`, and `results.json`. The JSON includes per-attempt provider timing, retry waits, and the slowest stage. The quality scores measure ID coverage, exact source retention, and tree structure. Review the saved plans to assess teaching order and the usefulness of the questions.
+
+Elapsed time includes provider attempts and waits. Latency excludes failed attempt time and retry waits and is blank for failed runs. The benchmark summary provides median elapsed time, median latency, and median rate-limit wait for completed runs.
 
 The metrics table and benchmark CSV estimate DeepSeek Flash cost in Pakistani rupees (PKR) using the recorded tokens and benchmark timestamp to choose peak or off-peak rates. The conversion uses PKR 275 per USD. Reported cache hits use the discounted rate. When cache data is missing, the estimate prices input at the cache-miss rate. Partial estimates cover only attempts with recorded usage. The original provider cost appears separately. [DeepSeek pricing](https://api-docs.deepseek.com/quick_start/pricing/)
 

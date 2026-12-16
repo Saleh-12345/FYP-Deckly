@@ -3,6 +3,7 @@ import argparse
 import csv
 import hashlib
 import json
+import math
 import time
 import uuid
 from datetime import datetime, timezone
@@ -10,7 +11,7 @@ from pathlib import Path
 from statistics import median
 
 from app import llm
-from app.metrics import measure, save_metrics, summarize
+from app.metrics import measure, save_metrics, summarize, with_latency_breakdown
 from app.pipeline.check_details import find_missed
 from app.pipeline.extract import extract
 from app.pipeline.run_deck import APPROACHES, run_extracted
@@ -24,6 +25,7 @@ def utc_now():
 
 
 def save_run(output, result, record):
+    record = with_latency_breakdown(record)
     run_id = uuid.uuid4().hex
     output.mkdir(parents=True, exist_ok=True)
     if result is not None:
@@ -35,8 +37,8 @@ def save_run(output, result, record):
     return {"run_id": run_id, **record}
 
 
-def run_method(args, source, approach, timings, metadata):
-    stats = {"stage_seconds": dict(timings)}
+def run_method(args, source, approach, timings, metadata, on_rate_limit_wait):
+    stats = {"stage_seconds": dict(timings), "on_rate_limit_wait": on_rate_limit_wait}
     record = {**metadata, "approach": approach, "phase": "methods", "started_at": utc_now()}
     start = time.perf_counter() - timings["extraction"]
     result = None
@@ -49,10 +51,10 @@ def run_method(args, source, approach, timings, metadata):
     return result, save_run(args.output, result, {**record, **metrics})
 
 
-def compare_planner(args, source, result, tree_run, planner, metadata):
+def compare_planner(args, source, result, tree_run, planner, metadata, on_rate_limit_wait):
     record = {**metadata, "approach": tree_run["approach"], "phase": "planner_ab",
               "tree_run_id": tree_run["run_id"], "requested_planner": planner, "started_at": utc_now()}
-    stats = {}
+    stats = {"on_rate_limit_wait": on_rate_limit_wait}
     start = time.perf_counter()
     variant = None
     try:
@@ -75,7 +77,8 @@ def compare_planner(args, source, result, tree_run, planner, metadata):
 
 def write_results_csv(stream, rows):
     csv_rows = []
-    for row in rows:
+    for saved in rows:
+        row = with_latency_breakdown(saved)
         flat = {key: value for key, value in row.items() if not isinstance(value, (dict, list))}
         flat.update(deepseek_flash_estimate(row))
         flat.update(row.get("quality", {}))
@@ -106,6 +109,8 @@ def export(output, benchmark_id, rows):
             "completed_runs": len(completed),
             "full_usage_runs": len(full_usage),
             "median_seconds": round(median(row["total_seconds"] for row in completed), 4) if completed else None,
+            "median_latency_seconds": round(median(row["latency_seconds"] for row in completed), 4) if completed else None,
+            "median_rate_limit_wait_seconds": round(median(row["rate_limit_wait_seconds"] for row in completed), 4) if completed else None,
             "median_prompt_bytes": median(row["prompt_bytes"] for row in completed) if completed else None,
             "median_input_tokens": median(row["input_tokens"] for row in full_usage) if full_usage else None,
             "median_output_tokens": median(row["output_tokens"] for row in full_usage) if full_usage else None,
@@ -120,7 +125,7 @@ def export(output, benchmark_id, rows):
     return target
 
 
-def run(args, *, benchmark_id=None, source_name=None, on_source=None, on_run=None):
+def run(args, *, benchmark_id=None, source_name=None, on_source=None, on_run=None, on_rate_limit_wait=None):
     stats = {}
     with measure(stats, "extraction"):
         source = extract(args.deck, with_visuals=True, slide_range=args.slides)
@@ -150,18 +155,18 @@ def run(args, *, benchmark_id=None, source_name=None, on_source=None, on_run=Non
             offset = repeat % len(args.methods)
             for method in args.methods[offset:] + args.methods[:offset]:
                 result, row = run_method(args, source, method, stats["stage_seconds"],
-                                         {**metadata, "repeat": repeat + 1})
+                                         {**metadata, "repeat": repeat + 1}, on_rate_limit_wait)
                 rows.append(row)
                 if on_run:
                     on_run(row)
-                print(f"{method} #{repeat + 1}: {row['status']} · {row['total_seconds']:.3f} s · "
+                print(f"{method} #{repeat + 1}: {row['status']} · {row['total_seconds']:.3f} s elapsed · "
                       f"{row['request_count']} attempts", flush=True)
                 if tree is None and result is not None and method != "local":
                     tree = result, row
             export(args.output, benchmark_id, rows)
         if args.planner_ab and tree:
             for planner in ("local", "llm"):
-                row = compare_planner(args, source, *tree, planner, metadata)
+                row = compare_planner(args, source, *tree, planner, metadata, on_rate_limit_wait)
                 rows.append(row)
                 if on_run:
                     on_run(row)
@@ -188,15 +193,16 @@ def main():
     parser.add_argument("--methods", choices=APPROACHES, nargs="+", default=list(APPROACHES))
     parser.add_argument("--timeout", type=float, default=45)
     parser.add_argument("--max-output-tokens", type=int, help="Apply the same output ceiling to every model call")
-    parser.add_argument("--retry-wait-limit", type=float, default=5, help="Maximum accepted Retry-After in seconds")
+    parser.add_argument("--retry-wait-limit", type=float, default=llm.rate_limit_wait_budget(),
+                        help="Total seconds a method run may spend waiting for rate limits")
     parser.add_argument("--repeats", type=int, default=1)
     parser.add_argument("--planner-ab", action="store_true")
     parser.add_argument("--output", type=Path, default=llm.ROOT / "data" / "outputs")
     args = parser.parse_args()
     if args.repeats < 1 or args.timeout <= 0 or (args.max_output_tokens is not None and args.max_output_tokens < 1):
         parser.error("Repeats, timeout, and output-token ceiling must be positive.")
-    if args.retry_wait_limit < 0:
-        parser.error("Retry wait limit must be nonnegative.")
+    if not math.isfinite(args.retry_wait_limit) or args.retry_wait_limit < 0:
+        parser.error("Retry wait limit must be finite and nonnegative.")
     if args.model in {"openrouter/free", "openrouter/auto"}:
         parser.error("Select an explicit model ID for the comparison.")
     if (args.provider == "openrouter") != bool(args.endpoint):
