@@ -1,12 +1,14 @@
-Turn the lecture units below into a coherent, question-led learning outline.
+Turn the lecture units below into a curiosity-driven question pyramid.
 
 Requirements:
-- Return one JSON object only, with this shape: {"question":"...","ids":[],"children":[]}.
-- Every leaf should pose a clear question that helps a student understand or recall its content.
+- Return one JSON object only, with this shape: {"question":"...","setup":"...","ids":[],"children":[{"question":"...","ids":[],"children":[]}]}.
+- Include a setup only at the root when it adds a useful prediction or decision.
 - Group related units under broader questions. Put source unit IDs in the node that teaches them.
 - Use only the supplied IDs. Include every supplied ID exactly once across the whole tree.
 - Preserve important names, definitions, equations, and text recognized from images. Do not invent facts.
 - Keep questions concise and specific to this lecture.
+
+<<CURIOSITY>>
 
 Lecture units:
 <<UNITS>>

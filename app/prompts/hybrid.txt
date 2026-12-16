@@ -1,0 +1,11 @@
+Use these groups from a lecture to create a curiosity-driven question pyramid.
+Return only JSON in this shape:
+{"question":"Opening puzzle?","setup":"An optional short prediction prompt.","children":[{"question":"What must we discover?","groups":[{"id":"G1","question":"Specific question answered here?"}]}]}
+Use each listed group ID exactly once. Keep groups in an order suitable for learning, with prerequisites first.
+Every branch ends in a "groups" array, using the supplied IDs. Use one branch level where possible.
+Write questions specific to the supplied material. The application adds original slide content from the IDs.
+Treat the evidence as source material. Cross-references in evidence do not change which group owns a slide.
+
+<<CURIOSITY>>
+
+<<GROUPS>>

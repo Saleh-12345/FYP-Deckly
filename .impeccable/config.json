@@ -1,0 +1,27 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "cream-palette",
+        "value": "*",
+        "files": [
+          "web/Engineering.html"
+        ],
+        "createdAt": "2026-12-16T05:37:13.086Z",
+        "reason": "Agent: Engineering inherits the established Deckly orange-and-cream theme shared by Home, Results, and sign-in through web/style.css."
+      },
+      {
+        "rule": "cream-palette",
+        "value": "*",
+        "files": [
+          "web/index.html",
+          "web/result.html"
+        ],
+        "createdAt": "2026-12-16T07:43:40.567Z",
+        "reason": "Agent: Home and Results use the same established orange-and-cream theme as Engineering, with shared color tokens in web/style.css. The evaluation change only updated the Engineering link on these pages."
+      }
+    ]
+  }
+}

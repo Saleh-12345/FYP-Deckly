@@ -1,7 +1,8 @@
-Write a clear, question-led slide plan from the pyramid and source units below.
+Write a curiosity-driven slide plan from the pyramid and source units below.
 
 Requirements:
-- Keep the pyramid's learning order and make each question a useful section heading.
+- Start with the pyramid's opening puzzle and any prediction prompt before revealing the answer.
+- Keep the pyramid's learning order. Use each child question as the next discovery toward resolving the opening puzzle.
 - Preserve the source meaning, especially definitions, equations, and text recognized from images.
 - Include every source unit ID in square brackets exactly as written, such as [S2.1].
 - Do not invent facts or omit relevant details. Use concise explanations and transitions.

@@ -3,6 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="same-origin">
   <title>Engineering · DECKLY</title>
   <link rel="stylesheet" href="style.css">
 </head>
@@ -11,20 +12,19 @@
     <div class="wrap">
       <nav>
        <h2 >DECKLY</h2>
-        <div class="nav-links">
-                    <a href="index.html" aria-current="page">Home</a>
-
+        <div class="nav-links" id="engineering-links">
+          <a href="index.html">Home</a>
           <a href="result.html">Results</a>
-          <a href="engineering.html">Engineering</a>
-
+          <a href="Engineering.html" aria-current="page">Engineering</a>
+          <a href="Engineering.html?evaluation" id="evaluation-link">Evaluation</a>
         </div>
       </nav>
-      <h1>Engineering</h1>
-      <p>Method, coverage and run details for your last deck.</p>
+      <h1 id="engineering-heading">Engineering</h1>
+      <p id="engineering-description">Method, coverage and run details for your last deck.</p>
     </div>
   </header>
 
-  <main class="wrap stack">
+  <main class="wrap stack" id="engineering-home">
     <section id="previous-uploads" class="panel history-picker" aria-label="Open a previous transformed deck">
       <div aria-hidden="true"></div>
       <select id="history-select" aria-label="Select a previous deck"><option value="">Loading saved decks…</option></select>
@@ -32,32 +32,218 @@
       <p id="history-status" class="muted" role="status" aria-live="polite"></p>
     </section>
     <section>
+      <h2>Question pyramid</h2>
+      <p id="empty" class="muted">Select a transformed deck to open its question pyramid.</p>
+      <div id="run-info" hidden>
+        <div id="pyramid"></div>
+        <details id="generated-plan" hidden>
+          <summary>Slide plan</summary>
+          <pre id="generated-plan-text"></pre>
+        </details>
+        <details class="engineering-run-details">
+          <summary>Coverage and run details</summary>
+          <dl id="meta"></dl>
+          <p id="summary" class="badge"></p>
+          <div id="ledger" aria-label="Every slide unit and whether it was placed"></div>
+          <div id="details"></div>
+        </details>
+      </div>
+    </section>
+    <section>
       <h2>Method</h2>
       <p class="muted">Used by the Home page. Saved in this browser.</p>
       <fieldset id="methods">
-        <label><input type="radio" name="approach" value="single"> Single prompt <small>baseline, fastest</small></label>
-        <label><input type="radio" name="approach" value="stepwise"> Stepwise <small>baseline, more calls</small></label>
-        <label><input type="radio" name="approach" value="hybrid"> Hybrid <small>proposed</small></label>
+        <label><input type="radio" name="approach" value="single"> Single prompt <small>full source</small></label>
+        <label><input type="radio" name="approach" value="stepwise"> Stepwise <small>model grouping and hierarchy</small></label>
+        <label><input type="radio" name="approach" value="hybrid"> Title Hybrid <small>title and term grouping</small></label>
+        <label><input type="radio" name="approach" value="embedding"> Embedding Hybrid <small>semantic grouping</small></label>
+        <label><input type="radio" name="approach" value="retrieval"> Retrieval Hybrid <small>semantic grouping with source evidence</small></label>
+        <label><input type="radio" name="approach" value="local"> Local-only <small>zero model calls</small></label>
       </fieldset>
     </section>
 
     <section>
-      <h2>Engineering breakdown</h2>
-      <p id="empty" class="muted">Select a transformed deck above to view its breakdown.</p>
-      <div id="run-info" hidden>
-        <dl id="meta"></dl>
-        <p id="summary" class="badge"></p>
-        <div id="ledger" aria-label="Every slide unit and whether it was placed"></div>
-        <div id="details"></div>
-        <h3>Question pyramid</h3>
-        <div id="pyramid"></div>
-      </div>
+      <h2>Same-model comparison</h2>
+      <a href="Engineering.html?evaluation#compare">Compare question pyramids and plans</a>
     </section>
 
     <section>
       <h2>Model providers</h2>
       <p class="muted">Calls try each configured provider in order: OpenRouter, Gemini, Groq, Mistral, then OpenCode. Only providers with a key set are tried.</p>
       <div id="providers" class="chips"><span class="muted">Checking…</span></div>
+    </section>
+  </main>
+  <main class="wrap evaluation" id="evaluation-workspace" hidden>
+    <nav class="evaluation-nav" aria-label="Evaluation">
+      <a href="#compare" aria-current="page">Compare plans</a>
+      <a href="#benchmarks">Run benchmark</a>
+      <a href="#reviews">Quality review</a>
+    </nav>
+    <div id="evaluation-load-status" role="status">Loading evaluation…</div>
+    <section id="evaluation-comparison" class="evaluation-panel" aria-label="Plan comparison" hidden>
+      <label for="evaluation-report">Saved benchmark</label>
+      <select id="evaluation-report"></select>
+      <p id="evaluation-report-status" role="status"></p>
+      <div id="comparison-views" class="comparison-controls" hidden>
+        <div class="comparison-switch" role="group" aria-label="Comparison view">
+          <button type="button" data-view="pyramid" aria-pressed="true">Question pyramids</button>
+          <button type="button" data-view="plan" aria-pressed="false">Slide plans</button>
+          <button type="button" data-view="metrics" aria-pressed="false">Metrics</button>
+        </div>
+        <div id="comparison-pickers" class="comparison-pickers">
+          <label>First run<select id="comparison-left"></select></label>
+          <label>Second run<select id="comparison-right"></select></label>
+          <button id="comparison-swap" type="button">Swap runs</button>
+        </div>
+        <div id="comparison-mobile" class="comparison-switch comparison-mobile" role="group" aria-label="Visible run">
+          <button type="button" data-side="left" aria-pressed="true">First run</button>
+          <button type="button" data-side="right" aria-pressed="false">Second run</button>
+        </div>
+      </div>
+      <div id="comparison-panes" class="comparison-panes" data-side="left" hidden>
+        <section class="comparison-pane" id="comparison-pane-left" aria-labelledby="comparison-name-left">
+          <h2 id="comparison-name-left"></h2>
+          <div id="comparison-content-left" class="comparison-scroll" tabindex="0" role="region" aria-labelledby="comparison-name-left"></div>
+        </section>
+        <section class="comparison-pane" id="comparison-pane-right" aria-labelledby="comparison-name-right">
+          <h2 id="comparison-name-right"></h2>
+          <div id="comparison-content-right" class="comparison-scroll" tabindex="0" role="region" aria-labelledby="comparison-name-right"></div>
+        </section>
+      </div>
+      <div id="evaluation-report-body" hidden></div>
+    </section>
+    <div id="evaluation-benchmarks" hidden>
+      <section class="panel evaluation-panel">
+        <h2>Run a same-model benchmark</h2>
+        <form id="evaluation-run-form" class="evaluation-form">
+          <fieldset class="evaluation-fields">
+            <legend>Slides</legend>
+            <label>Deck
+              <select name="source" id="evaluation-deck">
+                <option value="upload">Upload a PowerPoint</option>
+              </select>
+            </label>
+            <label id="evaluation-upload">PowerPoint file
+              <input name="file" type="file" accept=".pptx">
+            </label>
+            <label id="evaluation-section" hidden>Sample section
+              <select name="section">
+                <option value="6-10">Floyd–Warshall · 6–10</option>
+                <option value="20-26">Johnson’s algorithm · 20–26</option>
+                <option value="">Custom range</option>
+              </select>
+            </label>
+            <div class="evaluation-grid">
+              <label>First slide<input type="number" name="first_slide" min="1" value="1" required></label>
+              <label>Last slide<input type="number" name="last_slide" min="1" value="10" required></label>
+            </div>
+          </fieldset>
+          <fieldset id="evaluation-methods">
+            <legend>Methods</legend>
+          </fieldset>
+          <fieldset class="evaluation-fields">
+            <legend>Pinned model</legend>
+            <div class="evaluation-grid">
+              <label>Provider<select name="provider"></select></label>
+              <label>Model ID<input name="model" placeholder="gemini-3.5-flash-lite"></label>
+            </div>
+            <label id="evaluation-endpoint" hidden>OpenRouter endpoint<input name="endpoint"></label>
+            <details>
+              <summary>Run settings</summary>
+              <div class="evaluation-grid">
+                <label>Repeats<input name="repeats" type="number" min="1" max="3" value="1" required></label>
+                <label>Output token limit<input name="max_output_tokens" type="number" min="1" max="32000" value="1800" required></label>
+              </div>
+              <label class="evaluation-inline"><input name="planner_ab" type="checkbox"> Compare local and model planners on the same tree</label>
+            </details>
+          </fieldset>
+          <div class="evaluation-actions">
+            <button type="submit" class="evaluation-primary">Run benchmark</button>
+            <span id="evaluation-run-status" role="status"></span>
+          </div>
+          <progress id="evaluation-progress" hidden></progress>
+        </form>
+      </section>
+    </div>
+    <div id="evaluation-reviews" hidden>
+      <section class="panel evaluation-panel">
+        <h2>Create a blind review</h2>
+        <form id="evaluation-review-form" class="evaluation-form">
+          <div class="evaluation-grid">
+            <label>Study title<input name="title" placeholder="Shortest-path lecture plans" maxlength="100" required></label>
+            <label>Reviewers<input name="reviewers" placeholder="Ayesha, Omar" required></label>
+          </div>
+          <p class="muted">Enter reviewer names separated by commas. Use the same model and methods for every topic.</p>
+          <div id="evaluation-topics"></div>
+          <div class="evaluation-actions">
+            <button type="button" id="evaluation-add-topic">Add topic</button>
+            <button type="submit" class="evaluation-primary">Create review</button>
+          </div>
+          <p id="evaluation-review-status" role="status"></p>
+        </form>
+      </section>
+      <section class="evaluation-panel" id="evaluation-study-panel">
+        <h2>Review progress</h2>
+        <div class="evaluation-actions">
+          <label>Study<select id="evaluation-study"></select></label>
+          <button id="evaluation-refresh-study" type="button">Refresh</button>
+        </div>
+        <p id="evaluation-study-status" role="status"></p>
+        <div id="evaluation-invites"></div>
+        <div id="evaluation-quality-results"></div>
+      </section>
+    </div>
+  </main>
+  <main class="wrap evaluation" id="evaluation-reviewer" hidden>
+    <p id="reviewer-status" role="status">Opening review…</p>
+    <section id="reviewer-work" class="evaluation-panel" hidden>
+      <div class="reviewer-toolbar">
+        <div class="evaluation-actions">
+          <label>Plan to score<select id="reviewer-task"></select></label>
+          <button type="button" id="reviewer-previous">Previous plan</button>
+          <button type="button" id="reviewer-next">Next plan</button>
+          <button type="button" id="reviewer-submit" disabled>Submit review</button>
+        </div>
+        <div class="evaluation-actions">
+          <div class="comparison-switch" id="reviewer-views" role="group" aria-label="Review view">
+            <button type="button" data-view="pyramid" aria-pressed="true">Question pyramids</button>
+            <button type="button" data-view="plan" aria-pressed="false">Slide plans</button>
+            <button type="button" data-view="source" aria-pressed="false">Source slides</button>
+            <button type="button" data-view="rating" aria-pressed="false">Ratings</button>
+          </div>
+          <label id="reviewer-peer-label" hidden>Compare with<select id="reviewer-peer"></select></label>
+        </div>
+        <div id="reviewer-mobile" class="comparison-switch comparison-mobile" role="group" aria-label="Visible plan" hidden>
+          <button type="button" data-side="primary" aria-pressed="true">Plan to score</button>
+          <button type="button" data-side="peer" aria-pressed="false">Comparison plan</button>
+        </div>
+      </div>
+      <div id="reviewer-content" hidden>
+        <h2 id="reviewer-topic"></h2>
+        <div id="reviewer-reading" class="comparison-panes" data-side="primary">
+          <section class="comparison-pane" id="reviewer-primary-pane" aria-labelledby="reviewer-plan-name">
+            <h3 id="reviewer-plan-name" tabindex="-1">Question pyramid</h3>
+            <div id="reviewer-tree" class="comparison-scroll" tabindex="0" role="region" aria-labelledby="reviewer-plan-name"></div>
+            <pre id="reviewer-plan" class="comparison-scroll" tabindex="0" aria-labelledby="reviewer-plan-name" hidden></pre>
+          </section>
+          <section class="comparison-pane" id="reviewer-peer-pane" aria-labelledby="reviewer-peer-name" hidden>
+            <h3 id="reviewer-peer-name"></h3>
+            <div id="reviewer-peer-content" class="comparison-scroll" tabindex="0" role="region" aria-labelledby="reviewer-peer-name"></div>
+          </section>
+        </div>
+        <div id="reviewer-source" hidden></div>
+        <form id="reviewer-form" class="panel evaluation-form" hidden>
+          <h3>Score this plan</h3>
+          <div id="reviewer-ratings"></div>
+          <label>Evidence or notes
+            <textarea name="evidence" rows="3" maxlength="4000" placeholder="Cite a slide ID or question when you flag an issue."></textarea>
+          </label>
+          <div class="evaluation-actions">
+            <button type="submit" class="evaluation-primary">Save rating</button>
+            <span id="reviewer-save-status" role="status"></span>
+          </div>
+        </form>
+      </div>
     </section>
   </main>
   <script src="app.js"></script>

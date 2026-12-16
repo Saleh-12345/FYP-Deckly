@@ -2,10 +2,11 @@
 import time
 
 from app import llm
-from app.metrics import summarize
-from app.pipeline import single_prompt, stepwise
+from app.metrics import measure, summarize
+from app.pipeline import hybrid, single_prompt, stepwise
 from app.pipeline.check_details import find_missed
 from app.pipeline.check_ids import ensure_all_placed
+from app.pipeline.curiosity import focus_questions
 from app.pipeline.extract import extract, units_text
 from app.pipeline.slide_plan import write_plan
 
@@ -13,30 +14,40 @@ from app.pipeline.slide_plan import write_plan
 APPROACHES = {
     "single": single_prompt.build_pyramid,
     "stepwise": stepwise.build_pyramid,
+    "hybrid": hybrid.build_pyramid,
+    "embedding": hybrid.build_embedding_pyramid,
+    "retrieval": hybrid.build_retrieval_pyramid,
+    "local": hybrid.build_local_pyramid,
 }
+BASELINES = {"single": "single.txt", "stepwise": "split.txt"}
 
 
 class NotBuilt(Exception):
-    """Raised when the selected pipeline has not been implemented yet."""
+    """Raised when the selected method is unavailable."""
+
+
+def validate_method(approach):
+    if approach not in APPROACHES:
+        raise NotBuilt(f"Unknown method '{approach}'. Choose one of: {', '.join(APPROACHES)}.")
 
 
 def build_sections(units, approach, stats):
     """Split oversized requests while keeping original unit IDs and order."""
-    template = "single.txt" if approach == "single" else "split.txt"
-    text = llm.prompt(template, UNITS=units_text(units))
-    if not llm.prompt_exceeds_budget(text):
-        try:
-            return [APPROACHES[approach](units, stats)]
-        except llm.PromptTooLarge:
-            if not int(llm.os.getenv("LLM_PROMPT_BYTE_BUDGET", "0")) or len(units) == 1:
-                raise
-    elif len(units) == 1:
-        raise llm.PromptTooLarge(
-            "A source unit exceeds the configured prompt budget. Increase the budget "
-            "or select a provider that can accept the full unit."
-        )
-
+    try:
+        if approach in BASELINES:
+            text = llm.prompt(BASELINES[approach], UNITS=units_text(units))
+            if llm.prompt_exceeds_budget(text):
+                raise llm.PromptTooLarge("The source exceeds the configured prompt budget.")
+        return [APPROACHES[approach](units, stats)]
+    except llm.PromptTooLarge:
+        if not int(llm.os.getenv("LLM_PROMPT_BYTE_BUDGET", "0")) or len(units) == 1:
+            raise
     mid = len(units) // 2
+    if approach not in BASELINES:
+        boundaries = [i for i in range(1, len(units)) if units[i - 1]["slide"] != units[i]["slide"]]
+        if not boundaries:
+            raise llm.PromptTooLarge("A single slide's group description exceeds the prompt budget.")
+        mid = min(boundaries, key=lambda i: abs(i - mid))
     return build_sections(units[:mid], approach, stats) + build_sections(units[mid:], approach, stats)
 
 
@@ -64,6 +75,7 @@ def make_slides(pyramid, units, visuals):
         })
 
     root_question = str(pyramid.get("question") or "Lecture topics")
+    add_card(pyramid, root_question, "Overview")
 
     def visit(node, topic, subtopic):
         add_card(node, topic, subtopic)
@@ -95,56 +107,68 @@ def make_slides(pyramid, units, visuals):
     return slides
 
 
-def run_deck(path, approach="single", stats=None):
+def run_deck(path, approach="single", stats=None, *, planner=None):
     """Process a PowerPoint deck and return the API's result payload."""
-    if approach not in APPROACHES:
-        raise NotBuilt(
-            f"The '{approach}' method is not built yet. Use Single prompt or Stepwise."
-        )
-
-    started = time.time()
+    validate_method(approach)
     if stats is None:
-        stats = {"tokens": 0, "calls": 0, "providers": []}
-    try:
-        units, terms, visuals, ocr_error = extract(path, with_visuals=True)
-    except Exception as exc:
-        raise ValueError(
-            "Could not read this file. Is it a valid .pptx? ("
-            + type(exc).__name__
-            + ")"
-        ) from exc
+        stats = {}
+    started = time.perf_counter()
+    with measure(stats, "extraction"):
+        try:
+            source = extract(path, with_visuals=True)
+        except Exception as exc:
+            raise ValueError(f"Could not read this .pptx file ({type(exc).__name__}).") from exc
+    return run_extracted(source, approach, stats, planner=planner, started=started)
 
+
+def run_extracted(source, approach, stats, *, planner=None, started=None):
+    """Run a method on the same extracted source shared by all benchmark candidates."""
+    validate_method(approach)
+    if planner not in (None, "local", "llm"):
+        raise ValueError("Choose the local or llm planner.")
+    if approach == "local" and planner == "llm":
+        raise ValueError("Local-only uses the local planner.")
+    planner = planner or ("llm" if approach in BASELINES else "local")
+    if started is None:
+        started = time.perf_counter()
+    units, terms, visuals, ocr_error = source
     if not units:
         raise ValueError("No slides found in this file.")
 
-    sections = build_sections(units, approach, stats)
-    if any(not isinstance(section, dict) for section in sections):
-        raise ValueError("The model returned an unusable pyramid. Try again.")
-    pyramid = sections[0] if len(sections) == 1 else {
-        "question": "What are the main ideas in this lecture?",
-        "ids": [],
-        "children": sections,
-    }
-
-    pyramid, missing = ensure_all_placed(pyramid, units, stats)
-    plan = write_plan(pyramid, units, stats)
-    slides = make_slides(pyramid, units, visuals)
+    with measure(stats, "question_tree"):
+        sections = build_sections(units, approach, stats)
+        pyramid = sections[0] if len(sections) == 1 else {
+            "question": "What are the main ideas in this lecture?",
+            "ids": [],
+            "children": sections,
+        }
+    with measure(stats, "coverage_validation"):
+        pyramid, missing = ensure_all_placed(pyramid, units, stats, tries=0 if approach == "local" else 3)
+        pyramid = focus_questions(pyramid, units)
+    with measure(stats, "slide_plan"):
+        plan = write_plan(pyramid, units, stats, planner)
+    with measure(stats, "slide_cards_and_fidelity_checks"):
+        slides = make_slides(pyramid, units, visuals)
+        details_missed = find_missed(units, terms, plan)
+    stats.pop("failed_stage", None)
+    seconds = time.perf_counter() - started
 
     return {
         "ids": [unit["id"] for unit in units],
         "missing": missing,
-        "details_missed": find_missed(units, terms, plan),
+        "details_missed": details_missed,
         "pyramid": pyramid,
         "plan_text": plan,
         "slides": slides,
         "visuals": visuals,
         "ocr_warning": ocr_error,
         "meta": {
-            "metrics": summarize(stats, time.time() - started),
+            "metrics": summarize(stats, seconds),
             "approach": approach,
-            "provider": "+".join(stats["providers"]) or "none",
-            "tokens": stats["tokens"],
-            "calls": stats["calls"],
-            "seconds": round(time.time() - started, 1),
+            "question_style": "curiosity",
+            "provider": "+".join(stats.get("providers", [])) or "none",
+            "tokens": stats.get("tokens", 0),
+            "calls": stats.get("calls", 0),
+            "seconds": round(seconds, 1),
         },
     }

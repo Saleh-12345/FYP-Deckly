@@ -3,7 +3,7 @@
 
   Backend contract (app/server.py implements it):
 
-  POST /api/run   multipart form: file (.pptx), approach ("single" | "stepwise" | "hybrid")
+  POST /api/run   multipart form: file (.pptx), approach (see METHODS)
   200 JSON:
   {
     "ids":            ["S1.1", "S1.2", ...],   every slide unit found in the deck
@@ -34,7 +34,10 @@
 
 const page = document.body.dataset.page;
 const $ = (id) => document.getElementById(id);
-const METHODS = { single: "Single prompt", stepwise: "Stepwise", hybrid: "Hybrid" };
+const METHODS = {
+  single: "Single prompt", stepwise: "Stepwise", hybrid: "Title Hybrid",
+  embedding: "Embedding Hybrid", retrieval: "Retrieval Hybrid", local: "Local-only",
+};
 
 function el(tag, cls, text) {
   const node = document.createElement(tag);
@@ -137,6 +140,7 @@ function initHistoryPicker() {
       sessionStorage.setItem("cne:result", JSON.stringify({
         slides: data.slides || [],
         visuals: data.visuals || [],
+        pyramid: data.pyramid,
       }));
       window.location.assign("result.html");
     } catch (error) {
@@ -196,6 +200,7 @@ function initHome() {
       sessionStorage.setItem("cne:result", JSON.stringify({
         slides: data.slides || [],
         visuals: data.visuals || [],
+        pyramid: data.pyramid,
       }));
       window.location.assign("result.html");
     } catch (err) {
@@ -223,6 +228,10 @@ function initResult() {
   if (!slides.length) {
     $("result-empty").hidden = false;
     return;
+  }
+  if (data.pyramid) {
+    $("result-tree").append(buildNode(data.pyramid, true));
+    $("result-pyramid").hidden = false;
   }
 
   const visualsById = Object.fromEntries((data.visuals || []).map((visual) => [visual.id, visual]));
@@ -278,6 +287,7 @@ function buildNode(node, open) {
   const d = document.createElement("details");
   d.open = !!open;
   d.append(el("summary", "", node.question || "(untitled)"));
+  if (node.setup) d.append(el("p", "question-setup", node.setup));
   if (node.ids && node.ids.length) {
     const box = el("div", "ids");
     node.ids.forEach((id) => box.append(el("span", "chip", id)));
@@ -289,12 +299,13 @@ function buildNode(node, open) {
 
 function showRun(data) {
   const ids = data.ids || [], missing = new Set(data.missing || []), m = data.meta || {};
+  const models = [...new Set((m.metrics?.requests || []).map(request => request.served_model || request.model).filter(Boolean))];
 
   const meta = $("meta");
   meta.replaceChildren();
   [
     ["Method", METHODS[m.approach] || m.approach || "-"],
-    ["Model", m.provider || "-"],
+    ["Model", models.join(", ") || m.provider || "-"],
     ["Tokens", m.tokens ? m.tokens.toLocaleString() : "-"],
     ["Time", m.seconds ? m.seconds + " s" : "-"],
   ].forEach(([k, v]) => {
@@ -312,7 +323,9 @@ function showRun(data) {
       input_tokens: metrics.input_tokens, output_tokens: metrics.output_tokens,
       avg_seconds_per_request: metrics.avg_seconds_per_request,
       peak_60s_rpm: metrics.peak_60s_rpm, peak_60s_input_tpm: metrics.peak_60s_input_tpm,
-      cost_usd: metrics.cost_usd, usage_unknown_requests: metrics.usage_unknown_requests
+      cost_usd: metrics.cost_usd, usage_unknown_requests: metrics.usage_unknown_requests,
+      prompt_bytes: metrics.prompt_bytes, retry_wait_seconds: metrics.retry_wait_seconds,
+      planner: metrics.planner, bottleneck: metrics.bottleneck, stages: metrics.stages,
     }, null, 2)));
     meta.append(box);
   }
@@ -336,6 +349,9 @@ function showRun(data) {
   } else if (ids.length) {
     details.append(el("p", "", "Every formula and defined term appears word for word."));
   }
+  $("generated-plan-text").textContent = data.plan_text || "";
+  $("generated-plan").hidden = !data.plan_text;
+  $("generated-plan").open = false;
 
   const pyramid = $("pyramid");
   pyramid.replaceChildren();
@@ -373,7 +389,8 @@ function initEngineering() {
 
 /* ====================== Accounts ====================== */
 
-const loginUrl = () => "login.html?next=" + encodeURIComponent(location.pathname.split("/").pop() || "index.html");
+const loginUrl = () => "login.html?next=" + encodeURIComponent(
+  (location.pathname.split("/").pop() || "index.html") + (evaluationMode ? "?evaluation" : ""));
 
 /* Every page except login needs a signed-in user. Adds a Sign out link to the nav. */
 async function requireLogin() {
@@ -400,7 +417,7 @@ async function requireLogin() {
 async function initLogin() {
   let mode = "in";
   const next = new URLSearchParams(location.search).get("next") || "";
-  const target = /^[\w-]+\.html$/.test(next) ? next : "index.html";
+  const target = /^[\w-]+\.html$/.test(next) || next === "Engineering.html?evaluation" ? next : "index.html";
 
   const setMode = (m) => {
     mode = m;
@@ -449,10 +466,24 @@ async function initLogin() {
   draw();
 }
 
+const evaluationMode = page === "engineering" && new URLSearchParams(location.search).has("evaluation");
+const reviewerToken = page === "engineering" ? new URLSearchParams(location.hash.slice(1)).get("review") : null;
+const openEvaluation = () => import("./evaluation.js").then(module => module.startEvaluation(METHODS, reviewerToken));
+
+if (page === "engineering") {
+  window.addEventListener("hashchange", () => {
+    if (new URLSearchParams(location.hash.slice(1)).get("review") !== reviewerToken) location.reload();
+  });
+}
+
 if (page === "login") initLogin();
+else if (reviewerToken) openEvaluation();
 else requireLogin().then((ok) => {
   if (!ok) return;
   if (page === "home") initHome();
   if (page === "result") initResult();
-  if (page === "engineering") initEngineering();
+  if (page === "engineering") {
+    if (evaluationMode) openEvaluation();
+    else initEngineering();
+  }
 });

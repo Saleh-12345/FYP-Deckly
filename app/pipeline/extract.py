@@ -27,12 +27,20 @@ def _ocr_engine():
     return RapidOCR()
 
 
-def extract(path, with_visuals=False):
+def extract(path, with_visuals=False, slide_range=None):
     """Extract text and OCR from a deck; optionally return original embedded images."""
     units, terms, visuals = [], [], []
     ocr = None
     ocr_error = None
-    for n, slide in enumerate(Presentation(str(path)).slides, 1):
+    slides = Presentation(str(path)).slides
+    first, last = slide_range or (1, len(slides))
+    if slide_range and not 1 <= first <= last <= len(slides):
+        raise ValueError(f"Slide range must be within 1–{len(slides)}.")
+    for n in range(first, last + 1):
+        slide = slides[n - 1]
+        title_shape = slide.shapes.title
+        title = title_shape.text.strip() if title_shape is not None else ""
+        start = len(units)
         k = 0
         for shape in _flatten(slide.shapes):
             lines = []
@@ -84,6 +92,8 @@ def extract(path, with_visuals=False):
                 units.append({"id": f"S{n}.{k}", "slide": n, "text": "\n".join(lines)})
         if k == 0:  # never drop a slide silently
             units.append({"id": f"S{n}.1", "slide": n, "text": "[No readable text on this slide: image or diagram only.]"})
+        for unit in units[start:]:
+            unit["title"] = title
     result = (units, list(dict.fromkeys(terms)))
     if with_visuals:
         return (*result, visuals, ocr_error)

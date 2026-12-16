@@ -1,10 +1,12 @@
-"""Free LLM calls with fallback, a retry cap and a disk cache. Only needs httpx."""
+"""LLM calls with bounded retries, provider fallback and a disk cache."""
 import hashlib
 import json
 import os
 import re
 import time
+from contextlib import contextmanager
 from contextvars import ContextVar
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -49,6 +51,7 @@ PROVIDERS = {
 LANES = {"deck": ["openrouter", "gemini", "groq", "mistral", "opencode"],
          "small": ["openrouter", "gemini", "groq", "mistral", "opencode"]}
 ACTIVE_STATS = ContextVar("llm_stats", default=None)
+PINNED = ContextVar("llm_endpoint", default=None)
 TRIES = 2  # attempts per provider before moving to the next one
 
 
@@ -58,6 +61,49 @@ class LLMError(Exception):
 
 class PromptTooLarge(LLMError):
     pass
+
+
+class ModelMismatch(LLMError):
+    pass
+
+
+@dataclass(frozen=True)
+class PinnedModel:
+    provider: str
+    model: str
+    endpoint: str | None = None
+    timeout: float = 45
+    max_output_tokens: int | None = None
+    retry_wait_limit: float = 5
+
+
+@contextmanager
+def use_pinned_model(config):
+    """Run against one verifiable model and bypass Deckly's response cache."""
+    state = PINNED.set(config)
+    try:
+        yield
+    finally:
+        PINNED.reset(state)
+
+
+def _requested_model(name):
+    pinned = PINNED.get()
+    return pinned.model if pinned else os.getenv(*PROVIDERS[name]["model"])
+
+
+def _record_served_model(data, name, record):
+    served = data.get("modelVersion" if name == "gemini" else "model")
+    endpoint = data.get("provider")
+    record.update(served_model=served, served_endpoint=endpoint)
+    if served:
+        record["model"] = served
+    pinned = PINNED.get()
+    if pinned and (served != pinned.model or (pinned.endpoint and (
+        not isinstance(endpoint, str) or endpoint.casefold() != pinned.endpoint.casefold()
+    ))):
+        raise ModelMismatch(f"Expected {pinned.model} at {pinned.endpoint or name}; "
+                            f"received {served or 'unknown model'} at {endpoint or name}.")
 
 
 def prompt_exceeds_budget(text):
@@ -73,6 +119,8 @@ def providers_status():
 def prompt(filename, **parts):
     """Load app/prompts/<filename> and fill <<NAME>> placeholders."""
     text = (PROMPTS_DIR / filename).read_text(encoding="utf-8")
+    if "<<CURIOSITY>>" in text:
+        text = text.replace("<<CURIOSITY>>", (PROMPTS_DIR / "curiosity.txt").read_text(encoding="utf-8").strip())
     for name, value in parts.items():
         text = text.replace(f"<<{name}>>", value)
     return text
@@ -81,39 +129,54 @@ def prompt(filename, **parts):
 def _send(name, text, as_json, record):
     p = PROVIDERS[name]
     key = os.getenv(p["key"], "")
-    model = os.getenv(p["model"][0], p["model"][1])
-    if name == "openrouter" and not (model.endswith(":free") or model == "openrouter/free"):
+    pinned = PINNED.get()
+    model = _requested_model(name)
+    timeout = pinned.timeout if pinned else 180
+    if name == "openrouter" and not pinned and not (model.endswith(":free") or model == "openrouter/free"):
         raise LLMError("OPENROUTER_MODEL must select a free model.")
     if name == "gemini":
-        cfg = {"temperature": 0, "maxOutputTokens": 32000}
+        cfg = {"temperature": 0, "maxOutputTokens": (pinned.max_output_tokens if pinned else None) or 32000}
         if as_json:
             cfg["responseMimeType"] = "application/json"
         r = httpx.post(
             f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
             headers={"x-goog-api-key": key},
             json={"contents": [{"parts": [{"text": text}]}], "generationConfig": cfg},
-            timeout=180,
+            timeout=timeout,
         )
         r.raise_for_status()
         record["rate_limit_headers"] = rate_headers(r)
         data = r.json()
+        if not isinstance(data, dict):
+            raise ValueError("Provider response was not a JSON object.")
         usage = data.get("usageMetadata", {})
         record.update(input_tokens=usage.get("promptTokenCount"),
                       output_tokens=usage.get("candidatesTokenCount"),
                       reasoning_tokens=usage.get("thoughtsTokenCount"),
                       total_tokens=usage.get("totalTokenCount"))
-        out = "".join(part.get("text", "") for part in data["candidates"][0]["content"]["parts"])
+        _record_served_model(data, name, record)
+        candidate = (data.get("candidates") or [{}])[0]
+        record["finish_reason"] = candidate.get("finishReason")
+        out = "".join(part.get("text", "") for part in (candidate.get("content") or {}).get("parts", [])
+                      if not part.get("thought"))
         return out, data.get("usageMetadata", {}).get("totalTokenCount", 0)
     body = {"model": model, "messages": [{"role": "user", "content": text}], "temperature": 0}
-    body["max_completion_tokens" if name == "groq" else "max_tokens"] = 4000 if name == "groq" else 8000
+    default_limit = 4000 if name == "groq" else 8000
+    body["max_completion_tokens" if name == "groq" else "max_tokens"] = (
+        (pinned.max_output_tokens if pinned else None) or default_limit
+    )
     if name == "openrouter":
         body["reasoning"] = {"effort": "low"}
+        if pinned:
+            body["provider"] = {"only": [pinned.endpoint], "allow_fallbacks": False}
     if as_json:
         body["response_format"] = {"type": "json_object"}
-    r = httpx.post(p["url"], headers={"Authorization": "Bearer " + key}, json=body, timeout=180)
+    r = httpx.post(p["url"], headers={"Authorization": "Bearer " + key}, json=body, timeout=timeout)
     r.raise_for_status()
     record["rate_limit_headers"] = rate_headers(r)
     data = r.json()
+    if not isinstance(data, dict):
+        raise ValueError("Provider response was not a JSON object.")
     usage = data.get("usage", {})
     record.update(model=data.get("model", model),
                   input_tokens=usage.get("prompt_tokens"),
@@ -121,11 +184,12 @@ def _send(name, text, as_json, record):
                   total_tokens=usage.get("total_tokens"),
                   reasoning_tokens=(usage.get("completion_tokens_details") or {}).get("reasoning_tokens"),
                   cost_usd=usage.get("cost"))
-    if name == "openrouter" and record["cost_usd"] is None:
+    if name == "openrouter" and record["cost_usd"] is None and (model.endswith(":free") or model == "openrouter/free"):
         record["cost_usd"] = 0.0
         record["cost_source"] = "free_model_pricing"
     else:
         record["cost_source"] = "provider" if record["cost_usd"] is not None else "unknown"
+    _record_served_model(data, name, record)
     choice = data["choices"][0]
     record["finish_reason"] = choice.get("finish_reason")
     content = choice["message"].get("content")
@@ -144,8 +208,10 @@ def rate_headers(response):
 
 def _call(name, text, as_json):
     started = time.perf_counter()
+    stats = ACTIVE_STATS.get()
     record = {
-        "provider": name, "model": os.getenv(*PROVIDERS[name]["model"]),
+        "provider": name, "model": _requested_model(name),
+        "stage": (stats or {}).get("_stage", {}).get("name"),
         "started_at": datetime.now(timezone.utc).isoformat(),
         "prompt_bytes": len(text.encode("utf-8")),
         "input_tokens": None, "output_tokens": None, "total_tokens": None,
@@ -153,8 +219,7 @@ def _call(name, text, as_json):
     }
     try:
         result = _send(name, text, as_json, record)
-        if record["status"] != "empty_response":
-            record["status"] = "success"
+        record["status"] = "success" if result[0].strip() else "empty_response"
         return result
     except httpx.HTTPStatusError as exc:
         record["http_status"] = exc.response.status_code
@@ -171,15 +236,27 @@ def _call(name, text, as_json):
         raise
     finally:
         record["seconds"] = round(time.perf_counter() - started, 4)
-        stats = ACTIVE_STATS.get()
         if stats is not None:
             stats.setdefault("requests", []).append(record)
+
+
+def _wait_before_retry(delay, reason):
+    stats = ACTIVE_STATS.get()
+    started = time.perf_counter()
+    time.sleep(delay)
+    if stats is not None:
+        stats.setdefault("retry_waits", []).append({
+            "seconds": time.perf_counter() - started,
+            "reason": reason,
+            "stage": stats.get("_stage", {}).get("name"),
+        })
 
 
 def _try_providers(text, lane, as_json, skip=()):
     errors, have_key = [], False
     too_large = False
-    for name in LANES[lane]:
+    pinned = PINNED.get()
+    for name in [pinned.provider] if pinned else LANES[lane]:
         if not os.getenv(PROVIDERS[name]["key"], ""):
             continue
         have_key = True
@@ -215,19 +292,19 @@ def _try_providers(text, lane, as_json, skip=()):
                         delay = float(retry_after)
                     except ValueError:
                         delay = 60 if name == "groq" else 5
-                    if 0 <= delay <= 120:
-                        time.sleep(delay)
+                    if 0 <= delay <= (pinned.retry_wait_limit if pinned else 120):
+                        _wait_before_retry(delay, "rate_limit")
                         continue
                     break
                 if code in (500, 502, 503, 504) and attempt + 1 < TRIES:
-                    time.sleep(5)
+                    _wait_before_retry(5, "http_error")
                     continue
                 break
-            except (httpx.TransportError, KeyError, IndexError) as e:
+            except (httpx.TransportError, KeyError, IndexError, TypeError, ValueError) as e:
                 detail = str(e) if isinstance(e, httpx.TransportError) else type(e).__name__
                 errors.append(f"{name}: {type(e).__name__} - {detail}")
                 if attempt + 1 < TRIES:
-                    time.sleep(2)
+                    _wait_before_retry(2, "transport_or_response_error")
                     continue
                 break
     if not have_key:
@@ -238,7 +315,7 @@ def _try_providers(text, lane, as_json, skip=()):
             "An existing empty .env file is not overwritten from .env.example."
         )
     error_type = PromptTooLarge if too_large else LLMError
-    raise error_type("All model providers failed: " + "; ".join(errors or ["no provider left to try"]))
+    raise error_type("Model request failed: " + "; ".join(errors or ["no provider left to try"]))
 
 
 def _note(stats, name, tokens):
@@ -254,11 +331,15 @@ def _cache_path(text, lane):
 
 
 def _cache_get(text, lane):
+    if PINNED.get():
+        return None
     f = _cache_path(text, lane)
     return f.read_text(encoding="utf-8") if f.exists() else None
 
 
 def _cache_put(text, lane, value):
+    if PINNED.get():
+        return
     try:
         CACHE_DIR.mkdir(parents=True, exist_ok=True)
         _cache_path(text, lane).write_text(value, encoding="utf-8")
@@ -297,14 +378,14 @@ def ask_text(text, lane="deck", stats=None):
     return out
 
 
-def ask_json(text, lane="deck", stats=None):
+def ask_json(text, lane="deck", stats=None, validate=None):
     # Groq's JSON-object mode requires the literal word "json" in the prompt.
     if "json" not in text.lower():
         text = text.rstrip() + "\n\nReturn valid json only."
     hit = _cache_get(text, lane)
     if hit is not None:
         obj = _parse_json(hit)
-        if obj is not None:
+        if obj is not None and (validate is None or validate(obj)):
             if stats is not None:
                 stats["cache_hits"] = stats.get("cache_hits", 0) + 1
             _note(stats, "cache", 0)
@@ -318,8 +399,11 @@ def ask_json(text, lane="deck", stats=None):
             ACTIVE_STATS.reset(context)
         _note(stats, name, tokens)
         obj = _parse_json(out)
-        if obj is not None:
+        if obj is not None and (validate is None or validate(obj)):
             _cache_put(text, lane, json.dumps(obj, ensure_ascii=False))
             return obj
-        skip.add(name)
-    raise LLMError("The model did not return valid JSON. Try again, or switch method.")
+        if stats is not None and stats.get("requests"):
+            stats["requests"][-1]["status"] = "invalid_output"
+        if not PINNED.get():
+            skip.add(name)
+    raise LLMError("The model did not return the requested JSON structure.")

@@ -13,8 +13,8 @@ def plan_in_code(pyramid, by_id):
     def walk(node):
         count[0] += 1
         lines.append(f"Slide {count[0]}: {node['question']}")
-        if node["children"]:
-            lines.append("Pause and guess: try answering this question before the next slides.")
+        if node.get("setup"):
+            lines.append("Think first: " + node["setup"])
         if node["ids"]:
             lines.append("Content:")
             lines.extend(by_id[i] for i in node["ids"])
@@ -31,17 +31,24 @@ def plan_in_code(pyramid, by_id):
     return "\n".join(lines).strip()
 
 
-def write_plan(pyramid, units, stats):
+def write_plan(pyramid, units, stats, planner="llm"):
     by_id = {u["id"]: u["text"] for u in units}
-    text = llm.prompt("plan.txt", PYRAMID=json.dumps(pyramid, ensure_ascii=False, indent=1), UNITS=units_text(units))
-    if llm.prompt_exceeds_budget(text):
+    stats["planner"] = planner
+    if planner == "local":
         return plan_in_code(pyramid, by_id)
+    text = llm.prompt("plan.txt", PYRAMID=json.dumps(pyramid, ensure_ascii=False, indent=1), UNITS=units_text(units))
     try:
+        if llm.prompt_exceeds_budget(text):
+            raise llm.PromptTooLarge("The slide-plan prompt exceeds the configured budget.")
         plan = llm.ask_text(text, "deck", stats).strip()
-    except llm.LLMError:
+    except llm.ModelMismatch:
+        raise
+    except llm.LLMError as exc:
+        stats["planner"] = "local"
+        stats["planner_fallback"] = str(exc)
         return plan_in_code(pyramid, by_id)
     mentioned = set(re.findall(r"S\d+\.\d+", plan))
-    lost = [i for i in sorted(placed(pyramid)) if i not in mentioned]
+    lost = [i for i in by_id if i not in mentioned]
     if lost:  # the model skipped some placed units: copy them in from the source
         plan += "\n\nNot covered by the plan above (copied from the source):\n" + "\n".join(f"[{i}] {by_id[i]}" for i in lost)
     return plan

@@ -1,7 +1,9 @@
-Create one overarching question for the lecture and arrange the supplied group questions beneath it.
+Find the concrete puzzle these groups can solve together. Arrange the clues or decisions in the order a student needs them.
 
-Return JSON only in this shape: {"question":"...","children":[{"question":"...","groups":[0]}]}.
+Return JSON only in this shape: {"question":"...","setup":"...","children":[{"question":"...","groups":[0]}]}.
 The groups field must contain indexes from the numbered list below. Use every index exactly once. Do not rewrite the group questions so the application can match them.
+
+<<CURIOSITY>>
 
 Groups:
 <<GROUPS>>

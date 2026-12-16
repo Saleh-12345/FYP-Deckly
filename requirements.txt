@@ -1,5 +1,6 @@
 fastapi
 uvicorn
+fastembed
 python-pptx
 httpx
 python-multipart

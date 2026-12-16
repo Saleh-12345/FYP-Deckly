@@ -121,7 +121,10 @@ Free provider limits and model availability change. DECKLY uses cached responses
 3. Choose a method on the **Engineering** page:
    - **Single prompt**: sends the extracted content to the model once.
    - **Stepwise**: splits content into groups, then adds the higher-level question.
-   - **Hybrid**: currently not implemented.
+   - **Title Hybrid**: groups adjacent slides by their titles and shared terms before asking the model for a hierarchy.
+   - **Embedding Hybrid**: uses local MiniLM embeddings to find topic boundaries before asking the model for a hierarchy.
+   - **Retrieval Hybrid**: adds selected exact-term and semantic evidence from the deck to the compact hierarchy prompt.
+   - **Local-only**: builds the question tree and slide plan in code with zero model calls.
 4. Click **Transform**.
 5. Review the generated study slides on the Results page.
 6. Open **Engineering** to inspect:
@@ -222,19 +225,23 @@ http://localhost:8000/docs
 
 ## Evaluation
 
-Install the evaluation-only dependencies:
+Open **Engineering → Evaluation → Compare plans** to put two runs from the same benchmark side by side. The question pyramids appear first, with controls for the full slide plans and metrics. **Run benchmark** lets you upload a deck or select an APSP sample section, then choose the methods and an explicit model. Older saved runs keep their original questions.
+
+Open **Quality review** to combine saved benchmarks with matching methods and model settings. Add each topic’s required concepts and learning dependencies, then create a review and share a different link with each reviewer. Reviewers can use their links on the same Deckly server without accounts. Each link shows the randomized plans and their source slides. Ratings stay editable until submitted, and the study owner can compare and export the results once everyone submits.
+
+Install the project requirements. The embedding methods load MiniLM through FastEmbed on first use and cache its model files in `data/cache/embeddings`.
+
+To reproduce the Floyd–Warshall subsection comparison with a configured Gemini key:
 
 ```bash
-pip install -r evaluation/requirements.txt
-python evaluation/run_all.py
+.venv/bin/python -m evaluation.run_all samples/Week_08_Floyd_Warshall_and_Johnson_APSP.pptx \
+  --slides 6-10 --provider gemini --model gemini-3.5-flash-lite \
+  --max-output-tokens 1800 --repeats 3 --planner-ab
 ```
 
-Place evaluation PowerPoints in `data/decks/` and structure/engagement gold data in `evaluation/gold_a/` and `evaluation/gold_b/`. The exact score scripts can also be run individually:
+Every method receives the same extracted slide IDs and uses the local slide-plan renderer. The benchmark bypasses Deckly's response cache, pins every generative call and checks the returned model ID. Local-only makes no generative calls. For OpenRouter, pass an explicit model and `--endpoint` to restrict routing to one provider. A model mismatch or provider failure produces a failed row.
 
-```bash
-python evaluation/score_structure.py
-python evaluation/score_engagement.py
-```
+`--planner-ab` also times the local and LLM planners on the same saved question tree. Benchmark results appear in **Engineering** and in `data/outputs/benchmarks/<benchmark-id>/summary.csv`, `results.csv`, and `results.json`. The JSON includes per-attempt provider timing, retry waits, and the slowest stage. The quality scores measure ID coverage, exact source retention, and tree structure. Review the saved plans to assess teaching order and the usefulness of the questions.
 
 ## Troubleshooting
 

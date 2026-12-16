@@ -1,6 +1,31 @@
 """Run metrics use provider usage counts and include every network attempt."""
 import json
+import time
+from contextlib import contextmanager
 from pathlib import Path
+
+
+@contextmanager
+def measure(stats, name):
+    """Record wall time even on failure, excluding time in separately measured child stages."""
+    parent = stats.get("_stage")
+    current = {"name": name, "child_seconds": 0.0}
+    stats["_stage"] = current
+    started = time.perf_counter()
+    try:
+        yield
+    except Exception:
+        stats.setdefault("failed_stage", name)
+        raise
+    finally:
+        elapsed = time.perf_counter() - started
+        stages = stats.setdefault("stage_seconds", {})
+        stages[name] = stages.get(name, 0.0) + elapsed - current["child_seconds"]
+        if parent is None:
+            stats.pop("_stage")
+        else:
+            parent["child_seconds"] += elapsed
+            stats["_stage"] = parent
 
 
 def summarize(stats, seconds):
@@ -8,6 +33,22 @@ def summarize(stats, seconds):
     inputs = sum(r.get("input_tokens") or 0 for r in requests)
     outputs = sum(r.get("output_tokens") or 0 for r in requests)
     total = sum(r.get("total_tokens") or 0 for r in requests)
+    retry_waits = stats.get("retry_waits", [])
+    stages = {}
+    for name, elapsed in stats.get("stage_seconds", {}).items():
+        remote = sum(r["seconds"] for r in requests if r.get("stage") == name)
+        waiting = sum(r["seconds"] for r in retry_waits if r.get("stage") == name)
+        stages[name] = {
+            "seconds": round(elapsed, 4),
+            "provider_seconds": round(remote, 4),
+            "retry_wait_seconds": round(waiting, 4),
+            "local_seconds": round(max(0.0, elapsed - remote - waiting), 4),
+        }
+    slowest = max(stages, key=lambda name: stages[name]["seconds"], default=None)
+    component = max(
+        ("provider_seconds", "retry_wait_seconds", "local_seconds"),
+        key=stages[slowest].get,
+    ) if slowest else None
     known_costs = [r["cost_usd"] for r in requests if r.get("cost_usd") is not None]
     peak_rpm, peak_input_tpm, peak_total_tpm = 0, 0, 0
     from datetime import datetime
@@ -23,6 +64,20 @@ def summarize(stats, seconds):
         "failed_requests": sum(r["status"] != "success" for r in requests),
         "cache_hits": stats.get("cache_hits", 0),
         "input_tokens": inputs, "output_tokens": outputs, "total_tokens": total,
+        "reasoning_tokens": sum(r.get("reasoning_tokens") or 0 for r in requests),
+        "prompt_bytes": sum(r.get("prompt_bytes", 0) for r in requests),
+        "rate_limited_requests": sum(r.get("http_status") == 429 for r in requests),
+        "retry_wait_seconds": round(sum(r["seconds"] for r in retry_waits), 4),
+        "rate_limit_wait_seconds": round(sum(r["seconds"] for r in retry_waits
+                                            if r["reason"] == "rate_limit"), 4),
+        "stages": stages,
+        "bottleneck": {"stage": slowest, "component": component, **stages[slowest]} if slowest else None,
+        "failed_stage": stats.get("failed_stage"),
+        "planner": stats.get("planner"),
+        "planner_fallback": stats.get("planner_fallback"),
+        "embedding_model": stats.get("embedding_model"),
+        "group_count": stats.get("group_count"),
+        "coverage_cleanup": stats.get("coverage_cleanup"),
         "usage_unknown_requests": sum(r.get("total_tokens") is None for r in requests),
         "total_seconds": round(seconds, 4),
         "request_seconds": round(sum(r["seconds"] for r in requests), 4),

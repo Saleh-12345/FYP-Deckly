@@ -14,6 +14,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from app import accounts
+from app.evaluation_api import build_router
 from app.metrics import save_metrics, summarize
 from app.llm import LLMError, providers_status
 from app.pipeline.run_deck import NotBuilt, run_deck
@@ -191,4 +192,5 @@ def run(file: UploadFile = File(...), approach: str = Form("single")):
 
 
 # Keep this last so it doesn't shadow the /api routes.
+app.include_router(build_router(lambda: OUTPUTS, current_user))
 app.mount("/", StaticFiles(directory=ROOT / "web", html=True), name="web")
