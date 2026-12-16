@@ -1,0 +1,117 @@
+{
+  "request_count": 1,
+  "failed_requests": 0,
+  "cache_hits": 0,
+  "input_tokens": 1402,
+  "output_tokens": 3033,
+  "total_tokens": 4435,
+  "reasoning_tokens": 2351,
+  "prompt_bytes": 4866,
+  "rate_limited_requests": 0,
+  "retry_wait_seconds": 0,
+  "rate_limit_wait_seconds": 0,
+  "stages": {
+    "extraction": {
+      "seconds": 27.4692,
+      "provider_seconds": 0,
+      "retry_wait_seconds": 0,
+      "local_seconds": 27.4692
+    },
+    "local_grouping": {
+      "seconds": 0.0017,
+      "provider_seconds": 0,
+      "retry_wait_seconds": 0,
+      "local_seconds": 0.0017
+    },
+    "evidence_selection": {
+      "seconds": 0.0007,
+      "provider_seconds": 0,
+      "retry_wait_seconds": 0,
+      "local_seconds": 0.0007
+    },
+    "model_hierarchy": {
+      "seconds": 67.9601,
+      "provider_seconds": 67.9569,
+      "retry_wait_seconds": 0,
+      "local_seconds": 0.0032
+    },
+    "question_tree": {
+      "seconds": 0.001,
+      "provider_seconds": 0,
+      "retry_wait_seconds": 0,
+      "local_seconds": 0.001
+    },
+    "coverage_validation": {
+      "seconds": 0.0009,
+      "provider_seconds": 0,
+      "retry_wait_seconds": 0,
+      "local_seconds": 0.0009
+    },
+    "slide_plan": {
+      "seconds": 0.0004,
+      "provider_seconds": 0,
+      "retry_wait_seconds": 0,
+      "local_seconds": 0.0004
+    },
+    "slide_cards_and_fidelity_checks": {
+      "seconds": 0.0035,
+      "provider_seconds": 0,
+      "retry_wait_seconds": 0,
+      "local_seconds": 0.0035
+    }
+  },
+  "bottleneck": {
+    "stage": "model_hierarchy",
+    "component": "provider_seconds",
+    "seconds": 67.9601,
+    "provider_seconds": 67.9569,
+    "retry_wait_seconds": 0,
+    "local_seconds": 0.0032
+  },
+  "failed_stage": null,
+  "planner": "local",
+  "planner_fallback": null,
+  "embedding_model": null,
+  "group_count": 19,
+  "coverage_cleanup": {
+    "invalid_ids": 0,
+    "duplicate_ids": 0,
+    "repaired_ids": 0
+  },
+  "usage_unknown_requests": 0,
+  "total_seconds": 95.4379,
+  "request_seconds": 67.9569,
+  "avg_seconds_per_request": 67.9569,
+  "avg_rpm": 0.63,
+  "avg_input_tpm": 881.41,
+  "peak_60s_rpm": 1,
+  "peak_60s_input_tpm": 1402,
+  "peak_60s_total_tpm": 4435,
+  "known_cost_usd": 0,
+  "cost_usd": 0,
+  "requests": [
+    {
+      "provider": "openrouter",
+      "model": "nvidia/nemotron-3-ultra-550b-a55b:free",
+      "stage": "model_hierarchy",
+      "started_at": "2026-12-16T20:52:41.495107+00:00",
+      "prompt_bytes": 4866,
+      "input_tokens": 1402,
+      "output_tokens": 3033,
+      "total_tokens": 4435,
+      "cost_usd": 0,
+      "status": "success",
+      "rate_limit_headers": {},
+      "reasoning_tokens": 2351,
+      "cost_source": "provider",
+      "served_model": "nvidia/nemotron-3-ultra-550b-a55b:free",
+      "served_endpoint": "Nvidia",
+      "finish_reason": "stop",
+      "seconds": 67.9569
+    }
+  ],
+  "source_name": "Geostategic Significance.pptx",
+  "approach": "hybrid",
+  "started_at": "2026-12-16T20:52:14.012968+00:00",
+  "status": "success"
+}

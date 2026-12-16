@@ -663,6 +663,7 @@ function initializeComparison(methods) {
       if (current !== loadRevision || benchmark.value !== batchId) return;
       batch = result;
       const rows = result.rows || [];
+      mode = rows.some(row => row.phase === "methods") ? "metrics" : "pyramid";
       available = rows.filter(row => row.status === "success" || row.status === "fallback");
       const finished = available.filter(row => row.phase === "methods");
       const left = finished.find(row => row.approach === "embedding") || finished[0] || available[0];

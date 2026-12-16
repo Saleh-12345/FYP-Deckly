@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Optional
 
 import httpx
-from fastapi import Cookie, Depends, FastAPI, File, Form, HTTPException, Response, UploadFile
+from fastapi import Cookie, Depends, FastAPI, File, HTTPException, Request, Response, UploadFile
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
@@ -31,7 +31,21 @@ MAX_MB = 50
 
 
 # ---------- who is signed in ----------
-def current_user(session: Optional[str] = Cookie(default=None)):
+def _local_guest_mode(request: Request):
+    client = request.client
+    return bool(client and client.host in {"127.0.0.1", "::1"})
+
+
+def _guest_user():
+    guest = accounts.google_user("guest@deckly.invalid", "Shared local account")
+    return {**guest, "guest": True}
+
+
+def current_user(request: Request, session: Optional[str] = Cookie(default=None)):
+    if _local_guest_mode(request):
+        if not accounts.user_from_token(session):
+            raise HTTPException(401, "Please sign in.")
+        return _guest_user()
     user = accounts.user_from_token(session)
     if not user:
         raise HTTPException(401, "Please sign in.")
@@ -67,7 +81,9 @@ def auth_config():
 
 
 @app.post("/api/auth/register")
-def register(body: Creds, response: Response):
+def register(body: Creds, response: Response, request: Request):
+    if _local_guest_mode(request):
+        return _start_session(response, _guest_user())
     if len(body.password) < 8:
         raise HTTPException(400, "Use a password with at least 8 characters.")
     try:
@@ -78,7 +94,9 @@ def register(body: Creds, response: Response):
 
 
 @app.post("/api/auth/login")
-def login(body: Creds, response: Response):
+def login(body: Creds, response: Response, request: Request):
+    if _local_guest_mode(request):
+        return _start_session(response, _guest_user())
     try:
         user = accounts.login(_clean_email(body.email), body.password)
     except ValueError as e:
@@ -123,7 +141,8 @@ def health():
 
 
 @app.post("/api/run")
-def run(file: UploadFile = File(...), approach: str = Form("single"), user=Depends(current_user)):
+def run(file: UploadFile = File(...), user=Depends(current_user)):
+    approach = "hybrid"
     name = file.filename or "deck"
     extension = Path(name).suffix.casefold()
     if extension not in SUPPORTED_EXTENSIONS:

@@ -1,0 +1,899 @@
+[
+  {
+    "run_id": "8436544e7de94dbf8c60a34102c7170c",
+    "benchmark_id": "f009497778a6",
+    "source_name": "Geostategic Significance.pptx",
+    "source_sha256": "5645e00b068f4c0640f355393576beb2868894be43a21ffb902c94ef2908678f",
+    "slides": [
+      1,
+      10
+    ],
+    "benchmark_provider": "gemini",
+    "benchmark_model": "gemini-3.5-flash-lite",
+    "benchmark_endpoint": null,
+    "benchmark_cache": "Deckly response cache bypassed",
+    "max_output_tokens": 1800,
+    "max_retry_wait_seconds": 5,
+    "prompt_byte_budget": 0,
+    "extraction_shared": true,
+    "repeat": 1,
+    "approach": "single",
+    "phase": "methods",
+    "started_at": "2026-12-16T20:55:52.732845+00:00",
+    "status": "success",
+    "quality": {
+      "source_units": 30,
+      "placed_units": 30,
+      "source_coverage": 1.0,
+      "duplicate_ids": 0,
+      "unknown_ids": 0,
+      "verbatim_source_units": 30,
+      "formulas_preserved": 0,
+      "formulas_total": 0,
+      "defined_terms_preserved": 2,
+      "defined_terms_total": 2,
+      "visuals_preserved": 5,
+      "visuals_total": 5,
+      "study_cards": 3,
+      "groups_with_content": 3,
+      "tree_nodes": 3,
+      "question_nodes": 3,
+      "tree_depth": 2,
+      "split_source_slides": 0,
+      "source_order_inversions": 1,
+      "plan_bytes": 4761
+    },
+    "question_style": "curiosity",
+    "request_count": 1,
+    "failed_requests": 0,
+    "cache_hits": 0,
+    "input_tokens": 1799,
+    "output_tokens": 412,
+    "total_tokens": 2211,
+    "reasoning_tokens": 0,
+    "prompt_bytes": 5947,
+    "rate_limited_requests": 0,
+    "retry_wait_seconds": 0,
+    "rate_limit_wait_seconds": 0,
+    "stages": {
+      "extraction": {
+        "seconds": 15.6878,
+        "provider_seconds": 0,
+        "retry_wait_seconds": 0,
+        "local_seconds": 15.6878
+      },
+      "question_tree": {
+        "seconds": 2.8714,
+        "provider_seconds": 2.8695,
+        "retry_wait_seconds": 0,
+        "local_seconds": 0.0019
+      },
+      "coverage_validation": {
+        "seconds": 0.0006,
+        "provider_seconds": 0,
+        "retry_wait_seconds": 0,
+        "local_seconds": 0.0006
+      },
+      "slide_plan": {
+        "seconds": 0.0001,
+        "provider_seconds": 0,
+        "retry_wait_seconds": 0,
+        "local_seconds": 0.0001
+      },
+      "slide_cards_and_fidelity_checks": {
+        "seconds": 0.0006,
+        "provider_seconds": 0,
+        "retry_wait_seconds": 0,
+        "local_seconds": 0.0006
+      }
+    },
+    "bottleneck": {
+      "stage": "extraction",
+      "component": "local_seconds",
+      "seconds": 15.6878,
+      "provider_seconds": 0,
+      "retry_wait_seconds": 0,
+      "local_seconds": 15.6878
+    },
+    "failed_stage": null,
+    "planner": "local",
+    "planner_fallback": null,
+    "embedding_model": null,
+    "group_count": null,
+    "coverage_cleanup": {
+      "invalid_ids": 0,
+      "duplicate_ids": 0,
+      "repaired_ids": 0
+    },
+    "usage_unknown_requests": 0,
+    "total_seconds": 18.5605,
+    "request_seconds": 2.8695,
+    "avg_seconds_per_request": 2.8695,
+    "avg_rpm": 3.23,
+    "avg_input_tpm": 5815.58,
+    "peak_60s_rpm": 1,
+    "peak_60s_input_tpm": 1799,
+    "peak_60s_total_tpm": 2211,
+    "known_cost_usd": 0,
+    "cost_usd": null,
+    "requests": [
+      {
+        "provider": "gemini",
+        "model": "gemini-3.5-flash-lite",
+        "stage": "question_tree",
+        "started_at": "2026-12-16T20:55:52.741709+00:00",
+        "prompt_bytes": 5947,
+        "input_tokens": 1799,
+        "output_tokens": 412,
+        "total_tokens": 2211,
+        "cost_usd": null,
+        "status": "success",
+        "rate_limit_headers": {},
+        "reasoning_tokens": null,
+        "served_model": "gemini-3.5-flash-lite",
+        "served_endpoint": null,
+        "finish_reason": "STOP",
+        "seconds": 2.8695
+      }
+    ]
+  },
+  {
+    "run_id": "9ab4594a4def419da19f02318781b9fe",
+    "benchmark_id": "f009497778a6",
+    "source_name": "Geostategic Significance.pptx",
+    "source_sha256": "5645e00b068f4c0640f355393576beb2868894be43a21ffb902c94ef2908678f",
+    "slides": [
+      1,
+      10
+    ],
+    "benchmark_provider": "gemini",
+    "benchmark_model": "gemini-3.5-flash-lite",
+    "benchmark_endpoint": null,
+    "benchmark_cache": "Deckly response cache bypassed",
+    "max_output_tokens": 1800,
+    "max_retry_wait_seconds": 5,
+    "prompt_byte_budget": 0,
+    "extraction_shared": true,
+    "repeat": 1,
+    "approach": "stepwise",
+    "phase": "methods",
+    "started_at": "2026-12-16T20:55:55.680172+00:00",
+    "status": "success",
+    "quality": {
+      "source_units": 30,
+      "placed_units": 30,
+      "source_coverage": 1.0,
+      "duplicate_ids": 0,
+      "unknown_ids": 0,
+      "verbatim_source_units": 30,
+      "formulas_preserved": 0,
+      "formulas_total": 0,
+      "defined_terms_preserved": 2,
+      "defined_terms_total": 2,
+      "visuals_preserved": 5,
+      "visuals_total": 5,
+      "study_cards": 3,
+      "groups_with_content": 3,
+      "tree_nodes": 4,
+      "question_nodes": 4,
+      "tree_depth": 2,
+      "split_source_slides": 0,
+      "source_order_inversions": 0,
+      "plan_bytes": 4666
+    },
+    "question_style": "curiosity",
+    "request_count": 3,
+    "failed_requests": 1,
+    "cache_hits": 0,
+    "input_tokens": 2097,
+    "output_tokens": 516,
+    "total_tokens": 2613,
+    "reasoning_tokens": 0,
+    "prompt_bytes": 13066,
+    "rate_limited_requests": 0,
+    "retry_wait_seconds": 5.0004,
+    "rate_limit_wait_seconds": 0,
+    "stages": {
+      "extraction": {
+        "seconds": 15.6878,
+        "provider_seconds": 0,
+        "retry_wait_seconds": 0,
+        "local_seconds": 15.6878
+      },
+      "model_grouping": {
+        "seconds": 9.1453,
+        "provider_seconds": 4.1442,
+        "retry_wait_seconds": 5.0004,
+        "local_seconds": 0.0007
+      },
+      "model_hierarchy": {
+        "seconds": 5.6158,
+        "provider_seconds": 5.6157,
+        "retry_wait_seconds": 0,
+        "local_seconds": 0.0001
+      },
+      "question_tree": {
+        "seconds": 0.0017,
+        "provider_seconds": 0,
+        "retry_wait_seconds": 0,
+        "local_seconds": 0.0017
+      },
+      "coverage_validation": {
+        "seconds": 0.0004,
+        "provider_seconds": 0,
+        "retry_wait_seconds": 0,
+        "local_seconds": 0.0004
+      },
+      "slide_plan": {
+        "seconds": 0.0001,
+        "provider_seconds": 0,
+        "retry_wait_seconds": 0,
+        "local_seconds": 0.0001
+      },
+      "slide_cards_and_fidelity_checks": {
+        "seconds": 0.0012,
+        "provider_seconds": 0,
+        "retry_wait_seconds": 0,
+        "local_seconds": 0.0012
+      }
+    },
+    "bottleneck": {
+      "stage": "extraction",
+      "component": "local_seconds",
+      "seconds": 15.6878,
+      "provider_seconds": 0,
+      "retry_wait_seconds": 0,
+      "local_seconds": 15.6878
+    },
+    "failed_stage": null,
+    "planner": "local",
+    "planner_fallback": null,
+    "embedding_model": null,
+    "group_count": null,
+    "coverage_cleanup": {
+      "invalid_ids": 0,
+      "duplicate_ids": 0,
+      "repaired_ids": 0
+    },
+    "usage_unknown_requests": 1,
+    "total_seconds": 30.4523,
+    "request_seconds": 9.7599,
+    "avg_seconds_per_request": 3.2533,
+    "avg_rpm": 5.91,
+    "avg_input_tpm": 4131.7,
+    "peak_60s_rpm": 3,
+    "peak_60s_input_tpm": 2097,
+    "peak_60s_total_tpm": 2613,
+    "known_cost_usd": 0,
+    "cost_usd": null,
+    "requests": [
+      {
+        "provider": "gemini",
+        "model": "gemini-3.5-flash-lite",
+        "stage": "model_grouping",
+        "started_at": "2026-12-16T20:55:55.680172+00:00",
+        "prompt_bytes": 5661,
+        "input_tokens": null,
+        "output_tokens": null,
+        "total_tokens": null,
+        "cost_usd": null,
+        "status": "failed",
+        "http_status": 503,
+        "error": "This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.",
+        "rate_limit_headers": {},
+        "seconds": 1.5366
+      },
+      {
+        "provider": "gemini",
+        "model": "gemini-3.5-flash-lite",
+        "stage": "model_grouping",
+        "started_at": "2026-12-16T20:56:02.220123+00:00",
+        "prompt_bytes": 5661,
+        "input_tokens": 1738,
+        "output_tokens": 398,
+        "total_tokens": 2136,
+        "cost_usd": null,
+        "status": "success",
+        "rate_limit_headers": {},
+        "reasoning_tokens": null,
+        "served_model": "gemini-3.5-flash-lite",
+        "served_endpoint": null,
+        "finish_reason": "STOP",
+        "seconds": 2.6076
+      },
+      {
+        "provider": "gemini",
+        "model": "gemini-3.5-flash-lite",
+        "stage": "model_hierarchy",
+        "started_at": "2026-12-16T20:56:04.828834+00:00",
+        "prompt_bytes": 1744,
+        "input_tokens": 359,
+        "output_tokens": 118,
+        "total_tokens": 477,
+        "cost_usd": null,
+        "status": "success",
+        "rate_limit_headers": {},
+        "reasoning_tokens": null,
+        "served_model": "gemini-3.5-flash-lite",
+        "served_endpoint": null,
+        "finish_reason": "STOP",
+        "seconds": 5.6157
+      }
+    ]
+  },
+  {
+    "run_id": "0949ca5a612945fd8111f665b6874fef",
+    "benchmark_id": "f009497778a6",
+    "source_name": "Geostategic Significance.pptx",
+    "source_sha256": "5645e00b068f4c0640f355393576beb2868894be43a21ffb902c94ef2908678f",
+    "slides": [
+      1,
+      10
+    ],
+    "benchmark_provider": "gemini",
+    "benchmark_model": "gemini-3.5-flash-lite",
+    "benchmark_endpoint": null,
+    "benchmark_cache": "Deckly response cache bypassed",
+    "max_output_tokens": 1800,
+    "max_retry_wait_seconds": 5,
+    "prompt_byte_budget": 0,
+    "extraction_shared": true,
+    "repeat": 1,
+    "approach": "hybrid",
+    "phase": "methods",
+    "started_at": "2026-12-16T20:56:10.529577+00:00",
+    "status": "success",
+    "quality": {
+      "source_units": 30,
+      "placed_units": 30,
+      "source_coverage": 1.0,
+      "duplicate_ids": 0,
+      "unknown_ids": 0,
+      "verbatim_source_units": 30,
+      "formulas_preserved": 0,
+      "formulas_total": 0,
+      "defined_terms_preserved": 2,
+      "defined_terms_total": 2,
+      "visuals_preserved": 5,
+      "visuals_total": 5,
+      "study_cards": 9,
+      "groups_with_content": 9,
+      "tree_nodes": 13,
+      "question_nodes": 13,
+      "tree_depth": 3,
+      "split_source_slides": 0,
+      "source_order_inversions": 1,
+      "plan_bytes": 5824
+    },
+    "question_style": "curiosity",
+    "request_count": 1,
+    "failed_requests": 0,
+    "cache_hits": 0,
+    "input_tokens": 739,
+    "output_tokens": 523,
+    "total_tokens": 1262,
+    "reasoning_tokens": 0,
+    "prompt_bytes": 3130,
+    "rate_limited_requests": 0,
+    "retry_wait_seconds": 0,
+    "rate_limit_wait_seconds": 0,
+    "stages": {
+      "extraction": {
+        "seconds": 15.6878,
+        "provider_seconds": 0,
+        "retry_wait_seconds": 0,
+        "local_seconds": 15.6878
+      },
+      "local_grouping": {
+        "seconds": 0.001,
+        "provider_seconds": 0,
+        "retry_wait_seconds": 0,
+        "local_seconds": 0.001
+      },
+      "evidence_selection": {
+        "seconds": 0.0007,
+        "provider_seconds": 0,
+        "retry_wait_seconds": 0,
+        "local_seconds": 0.0007
+      },
+      "model_hierarchy": {
+        "seconds": 3.1112,
+        "provider_seconds": 3.1109,
+        "retry_wait_seconds": 0,
+        "local_seconds": 0.0003
+      },
+      "question_tree": {
+        "seconds": 0.0003,
+        "provider_seconds": 0,
+        "retry_wait_seconds": 0,
+        "local_seconds": 0.0003
+      },
+      "coverage_validation": {
+        "seconds": 0.0002,
+        "provider_seconds": 0,
+        "retry_wait_seconds": 0,
+        "local_seconds": 0.0002
+      },
+      "slide_plan": {
+        "seconds": 0.0001,
+        "provider_seconds": 0,
+        "retry_wait_seconds": 0,
+        "local_seconds": 0.0001
+      },
+      "slide_cards_and_fidelity_checks": {
+        "seconds": 0.0009,
+        "provider_seconds": 0,
+        "retry_wait_seconds": 0,
+        "local_seconds": 0.0009
+      }
+    },
+    "bottleneck": {
+      "stage": "extraction",
+      "component": "local_seconds",
+      "seconds": 15.6878,
+      "provider_seconds": 0,
+      "retry_wait_seconds": 0,
+      "local_seconds": 15.6878
+    },
+    "failed_stage": null,
+    "planner": "local",
+    "planner_fallback": null,
+    "embedding_model": null,
+    "group_count": 9,
+    "coverage_cleanup": {
+      "invalid_ids": 0,
+      "duplicate_ids": 0,
+      "repaired_ids": 0
+    },
+    "usage_unknown_requests": 0,
+    "total_seconds": 18.8022,
+    "request_seconds": 3.1109,
+    "avg_seconds_per_request": 3.1109,
+    "avg_rpm": 3.19,
+    "avg_input_tpm": 2358.23,
+    "peak_60s_rpm": 1,
+    "peak_60s_input_tpm": 739,
+    "peak_60s_total_tpm": 1262,
+    "known_cost_usd": 0,
+    "cost_usd": null,
+    "requests": [
+      {
+        "provider": "gemini",
+        "model": "gemini-3.5-flash-lite",
+        "stage": "model_hierarchy",
+        "started_at": "2026-12-16T20:56:10.530739+00:00",
+        "prompt_bytes": 3130,
+        "input_tokens": 739,
+        "output_tokens": 523,
+        "total_tokens": 1262,
+        "cost_usd": null,
+        "status": "success",
+        "rate_limit_headers": {},
+        "reasoning_tokens": null,
+        "served_model": "gemini-3.5-flash-lite",
+        "served_endpoint": null,
+        "finish_reason": "STOP",
+        "seconds": 3.1109
+      }
+    ]
+  },
+  {
+    "run_id": "f911970dda484a7898090c5431df14e1",
+    "benchmark_id": "f009497778a6",
+    "source_name": "Geostategic Significance.pptx",
+    "source_sha256": "5645e00b068f4c0640f355393576beb2868894be43a21ffb902c94ef2908678f",
+    "slides": [
+      1,
+      10
+    ],
+    "benchmark_provider": "gemini",
+    "benchmark_model": "gemini-3.5-flash-lite",
+    "benchmark_endpoint": null,
+    "benchmark_cache": "Deckly response cache bypassed",
+    "max_output_tokens": 1800,
+    "max_retry_wait_seconds": 5,
+    "prompt_byte_budget": 0,
+    "extraction_shared": true,
+    "repeat": 1,
+    "approach": "embedding",
+    "phase": "methods",
+    "started_at": "2026-12-16T20:56:13.709455+00:00",
+    "status": "failed",
+    "error": "Model request failed: gemini: HTTP 503 - This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.; gemini: HTTP 503 - This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.",
+    "request_count": 2,
+    "failed_requests": 2,
+    "cache_hits": 0,
+    "input_tokens": 0,
+    "output_tokens": 0,
+    "total_tokens": 0,
+    "reasoning_tokens": 0,
+    "prompt_bytes": 5516,
+    "rate_limited_requests": 0,
+    "retry_wait_seconds": 5.0004,
+    "rate_limit_wait_seconds": 0,
+    "stages": {
+      "extraction": {
+        "seconds": 15.6878,
+        "provider_seconds": 0,
+        "retry_wait_seconds": 0,
+        "local_seconds": 15.6878
+      },
+      "embedding": {
+        "seconds": 1.216,
+        "provider_seconds": 0,
+        "retry_wait_seconds": 0,
+        "local_seconds": 1.216
+      },
+      "local_grouping": {
+        "seconds": 0.0005,
+        "provider_seconds": 0,
+        "retry_wait_seconds": 0,
+        "local_seconds": 0.0005
+      },
+      "evidence_selection": {
+        "seconds": 0.0007,
+        "provider_seconds": 0,
+        "retry_wait_seconds": 0,
+        "local_seconds": 0.0007
+      },
+      "model_hierarchy": {
+        "seconds": 9.3738,
+        "provider_seconds": 4.3731,
+        "retry_wait_seconds": 5.0004,
+        "local_seconds": 0.0002
+      },
+      "question_tree": {
+        "seconds": 0.0001,
+        "provider_seconds": 0,
+        "retry_wait_seconds": 0,
+        "local_seconds": 0.0001
+      }
+    },
+    "bottleneck": {
+      "stage": "extraction",
+      "component": "local_seconds",
+      "seconds": 15.6878,
+      "provider_seconds": 0,
+      "retry_wait_seconds": 0,
+      "local_seconds": 15.6878
+    },
+    "failed_stage": "model_hierarchy",
+    "planner": null,
+    "planner_fallback": null,
+    "embedding_model": "sentence-transformers/all-MiniLM-L6-v2",
+    "group_count": null,
+    "coverage_cleanup": null,
+    "usage_unknown_requests": 2,
+    "total_seconds": 26.2788,
+    "request_seconds": 4.3731,
+    "avg_seconds_per_request": 2.1865,
+    "avg_rpm": 4.57,
+    "avg_input_tpm": 0.0,
+    "peak_60s_rpm": 2,
+    "peak_60s_input_tpm": 0,
+    "peak_60s_total_tpm": 0,
+    "known_cost_usd": 0,
+    "cost_usd": null,
+    "requests": [
+      {
+        "provider": "gemini",
+        "model": "gemini-3.5-flash-lite",
+        "stage": "model_hierarchy",
+        "started_at": "2026-12-16T20:56:14.926150+00:00",
+        "prompt_bytes": 2758,
+        "input_tokens": null,
+        "output_tokens": null,
+        "total_tokens": null,
+        "cost_usd": null,
+        "status": "failed",
+        "http_status": 503,
+        "error": "This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.",
+        "rate_limit_headers": {},
+        "seconds": 1.9968
+      },
+      {
+        "provider": "gemini",
+        "model": "gemini-3.5-flash-lite",
+        "stage": "model_hierarchy",
+        "started_at": "2026-12-16T20:56:21.924035+00:00",
+        "prompt_bytes": 2758,
+        "input_tokens": null,
+        "output_tokens": null,
+        "total_tokens": null,
+        "cost_usd": null,
+        "status": "failed",
+        "http_status": 503,
+        "error": "This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.",
+        "rate_limit_headers": {},
+        "seconds": 2.3763
+      }
+    ]
+  },
+  {
+    "run_id": "8c7da75923c34ba788269fa5971f0ca8",
+    "benchmark_id": "f009497778a6",
+    "source_name": "Geostategic Significance.pptx",
+    "source_sha256": "5645e00b068f4c0640f355393576beb2868894be43a21ffb902c94ef2908678f",
+    "slides": [
+      1,
+      10
+    ],
+    "benchmark_provider": "gemini",
+    "benchmark_model": "gemini-3.5-flash-lite",
+    "benchmark_endpoint": null,
+    "benchmark_cache": "Deckly response cache bypassed",
+    "max_output_tokens": 1800,
+    "max_retry_wait_seconds": 5,
+    "prompt_byte_budget": 0,
+    "extraction_shared": true,
+    "repeat": 1,
+    "approach": "retrieval",
+    "phase": "methods",
+    "started_at": "2026-12-16T20:56:24.303482+00:00",
+    "status": "success",
+    "quality": {
+      "source_units": 30,
+      "placed_units": 30,
+      "source_coverage": 1.0,
+      "duplicate_ids": 0,
+      "unknown_ids": 0,
+      "verbatim_source_units": 30,
+      "formulas_preserved": 0,
+      "formulas_total": 0,
+      "defined_terms_preserved": 2,
+      "defined_terms_total": 2,
+      "visuals_preserved": 5,
+      "visuals_total": 5,
+      "study_cards": 5,
+      "groups_with_content": 5,
+      "tree_nodes": 8,
+      "question_nodes": 8,
+      "tree_depth": 3,
+      "split_source_slides": 0,
+      "source_order_inversions": 3,
+      "plan_bytes": 5015
+    },
+    "question_style": "curiosity",
+    "request_count": 1,
+    "failed_requests": 0,
+    "cache_hits": 0,
+    "input_tokens": 747,
+    "output_tokens": 329,
+    "total_tokens": 1076,
+    "reasoning_tokens": 0,
+    "prompt_bytes": 3093,
+    "rate_limited_requests": 0,
+    "retry_wait_seconds": 0,
+    "rate_limit_wait_seconds": 0,
+    "stages": {
+      "extraction": {
+        "seconds": 15.6878,
+        "provider_seconds": 0,
+        "retry_wait_seconds": 0,
+        "local_seconds": 15.6878
+      },
+      "embedding": {
+        "seconds": 0.5074,
+        "provider_seconds": 0,
+        "retry_wait_seconds": 0,
+        "local_seconds": 0.5074
+      },
+      "local_grouping": {
+        "seconds": 0.0003,
+        "provider_seconds": 0,
+        "retry_wait_seconds": 0,
+        "local_seconds": 0.0003
+      },
+      "evidence_selection": {
+        "seconds": 0.0024,
+        "provider_seconds": 0,
+        "retry_wait_seconds": 0,
+        "local_seconds": 0.0024
+      },
+      "model_hierarchy": {
+        "seconds": 8.5272,
+        "provider_seconds": 8.5269,
+        "retry_wait_seconds": 0,
+        "local_seconds": 0.0003
+      },
+      "question_tree": {
+        "seconds": 0.0002,
+        "provider_seconds": 0,
+        "retry_wait_seconds": 0,
+        "local_seconds": 0.0002
+      },
+      "coverage_validation": {
+        "seconds": 0.0003,
+        "provider_seconds": 0,
+        "retry_wait_seconds": 0,
+        "local_seconds": 0.0003
+      },
+      "slide_plan": {
+        "seconds": 0.0001,
+        "provider_seconds": 0,
+        "retry_wait_seconds": 0,
+        "local_seconds": 0.0001
+      },
+      "slide_cards_and_fidelity_checks": {
+        "seconds": 0.0011,
+        "provider_seconds": 0,
+        "retry_wait_seconds": 0,
+        "local_seconds": 0.0011
+      }
+    },
+    "bottleneck": {
+      "stage": "extraction",
+      "component": "local_seconds",
+      "seconds": 15.6878,
+      "provider_seconds": 0,
+      "retry_wait_seconds": 0,
+      "local_seconds": 15.6878
+    },
+    "failed_stage": null,
+    "planner": "local",
+    "planner_fallback": null,
+    "embedding_model": "sentence-transformers/all-MiniLM-L6-v2",
+    "group_count": 5,
+    "coverage_cleanup": {
+      "invalid_ids": 0,
+      "duplicate_ids": 0,
+      "repaired_ids": 0
+    },
+    "usage_unknown_requests": 0,
+    "total_seconds": 24.727,
+    "request_seconds": 8.5269,
+    "avg_seconds_per_request": 8.5269,
+    "avg_rpm": 2.43,
+    "avg_input_tpm": 1812.6,
+    "peak_60s_rpm": 1,
+    "peak_60s_input_tpm": 747,
+    "peak_60s_total_tpm": 1076,
+    "known_cost_usd": 0,
+    "cost_usd": null,
+    "requests": [
+      {
+        "provider": "gemini",
+        "model": "gemini-3.5-flash-lite",
+        "stage": "model_hierarchy",
+        "started_at": "2026-12-16T20:56:24.813445+00:00",
+        "prompt_bytes": 3093,
+        "input_tokens": 747,
+        "output_tokens": 329,
+        "total_tokens": 1076,
+        "cost_usd": null,
+        "status": "success",
+        "rate_limit_headers": {},
+        "reasoning_tokens": null,
+        "served_model": "gemini-3.5-flash-lite",
+        "served_endpoint": null,
+        "finish_reason": "STOP",
+        "seconds": 8.5269
+      }
+    ]
+  },
+  {
+    "run_id": "8f3e2ce2309247bdba335faf19dce335",
+    "benchmark_id": "f009497778a6",
+    "source_name": "Geostategic Significance.pptx",
+    "source_sha256": "5645e00b068f4c0640f355393576beb2868894be43a21ffb902c94ef2908678f",
+    "slides": [
+      1,
+      10
+    ],
+    "benchmark_provider": "gemini",
+    "benchmark_model": "gemini-3.5-flash-lite",
+    "benchmark_endpoint": null,
+    "benchmark_cache": "Deckly response cache bypassed",
+    "max_output_tokens": 1800,
+    "max_retry_wait_seconds": 5,
+    "prompt_byte_budget": 0,
+    "extraction_shared": true,
+    "repeat": 1,
+    "approach": "local",
+    "phase": "methods",
+    "started_at": "2026-12-16T20:56:33.416353+00:00",
+    "status": "success",
+    "quality": {
+      "source_units": 30,
+      "placed_units": 30,
+      "source_coverage": 1.0,
+      "duplicate_ids": 0,
+      "unknown_ids": 0,
+      "verbatim_source_units": 30,
+      "formulas_preserved": 0,
+      "formulas_total": 0,
+      "defined_terms_preserved": 2,
+      "defined_terms_total": 2,
+      "visuals_preserved": 5,
+      "visuals_total": 5,
+      "study_cards": 9,
+      "groups_with_content": 9,
+      "tree_nodes": 10,
+      "question_nodes": 10,
+      "tree_depth": 2,
+      "split_source_slides": 0,
+      "source_order_inversions": 0,
+      "plan_bytes": 5176
+    },
+    "question_style": "curiosity",
+    "request_count": 0,
+    "failed_requests": 0,
+    "cache_hits": 0,
+    "input_tokens": 0,
+    "output_tokens": 0,
+    "total_tokens": 0,
+    "reasoning_tokens": 0,
+    "prompt_bytes": 0,
+    "rate_limited_requests": 0,
+    "retry_wait_seconds": 0,
+    "rate_limit_wait_seconds": 0,
+    "stages": {
+      "extraction": {
+        "seconds": 15.6878,
+        "provider_seconds": 0,
+        "retry_wait_seconds": 0,
+        "local_seconds": 15.6878
+      },
+      "local_grouping": {
+        "seconds": 0.0009,
+        "provider_seconds": 0,
+        "retry_wait_seconds": 0,
+        "local_seconds": 0.0009
+      },
+      "question_tree": {
+        "seconds": 0.0004,
+        "provider_seconds": 0,
+        "retry_wait_seconds": 0,
+        "local_seconds": 0.0004
+      },
+      "coverage_validation": {
+        "seconds": 0.0002,
+        "provider_seconds": 0,
+        "retry_wait_seconds": 0,
+        "local_seconds": 0.0002
+      },
+      "slide_plan": {
+        "seconds": 0.0001,
+        "provider_seconds": 0,
+        "retry_wait_seconds": 0,
+        "local_seconds": 0.0001
+      },
+      "slide_cards_and_fidelity_checks": {
+        "seconds": 0.0009,
+        "provider_seconds": 0,
+        "retry_wait_seconds": 0,
+        "local_seconds": 0.0009
+      }
+    },
+    "bottleneck": {
+      "stage": "extraction",
+      "component": "local_seconds",
+      "seconds": 15.6878,
+      "provider_seconds": 0,
+      "retry_wait_seconds": 0,
+      "local_seconds": 15.6878
+    },
+    "failed_stage": null,
+    "planner": "local",
+    "planner_fallback": null,
+    "embedding_model": null,
+    "group_count": 9,
+    "coverage_cleanup": {
+      "invalid_ids": 0,
+      "duplicate_ids": 0,
+      "repaired_ids": 0
+    },
+    "usage_unknown_requests": 0,
+    "total_seconds": 15.6903,
+    "request_seconds": 0,
+    "avg_seconds_per_request": null,
+    "avg_rpm": 0.0,
+    "avg_input_tpm": 0.0,
+    "peak_60s_rpm": 0,
+    "peak_60s_input_tpm": 0,
+    "peak_60s_total_tpm": 0,
+    "known_cost_usd": 0,
+    "cost_usd": 0,
+    "requests": []
+  }
+]

@@ -1,0 +1,117 @@
+{
+  "request_count": 1,
+  "failed_requests": 0,
+  "cache_hits": 0,
+  "input_tokens": 902,
+  "output_tokens": 2630,
+  "total_tokens": 3532,
+  "reasoning_tokens": 2193,
+  "prompt_bytes": 3928,
+  "rate_limited_requests": 0,
+  "retry_wait_seconds": 0,
+  "rate_limit_wait_seconds": 0,
+  "stages": {
+    "extraction": {
+      "seconds": 5.3297,
+      "provider_seconds": 0,
+      "retry_wait_seconds": 0,
+      "local_seconds": 5.3297
+    },
+    "local_grouping": {
+      "seconds": 0.0009,
+      "provider_seconds": 0,
+      "retry_wait_seconds": 0,
+      "local_seconds": 0.0009
+    },
+    "evidence_selection": {
+      "seconds": 0.0005,
+      "provider_seconds": 0,
+      "retry_wait_seconds": 0,
+      "local_seconds": 0.0005
+    },
+    "model_hierarchy": {
+      "seconds": 72.9444,
+      "provider_seconds": 72.9419,
+      "retry_wait_seconds": 0,
+      "local_seconds": 0.0025
+    },
+    "question_tree": {
+      "seconds": 0.0005,
+      "provider_seconds": 0,
+      "retry_wait_seconds": 0,
+      "local_seconds": 0.0005
+    },
+    "coverage_validation": {
+      "seconds": 0.0006,
+      "provider_seconds": 0,
+      "retry_wait_seconds": 0,
+      "local_seconds": 0.0006
+    },
+    "slide_plan": {
+      "seconds": 0.0002,
+      "provider_seconds": 0,
+      "retry_wait_seconds": 0,
+      "local_seconds": 0.0002
+    },
+    "slide_cards_and_fidelity_checks": {
+      "seconds": 0.0014,
+      "provider_seconds": 0,
+      "retry_wait_seconds": 0,
+      "local_seconds": 0.0014
+    }
+  },
+  "bottleneck": {
+    "stage": "model_hierarchy",
+    "component": "provider_seconds",
+    "seconds": 72.9444,
+    "provider_seconds": 72.9419,
+    "retry_wait_seconds": 0,
+    "local_seconds": 0.0025
+  },
+  "failed_stage": null,
+  "planner": "local",
+  "planner_fallback": null,
+  "embedding_model": null,
+  "group_count": 10,
+  "coverage_cleanup": {
+    "invalid_ids": 0,
+    "duplicate_ids": 0,
+    "repaired_ids": 0
+  },
+  "usage_unknown_requests": 0,
+  "total_seconds": 78.2785,
+  "request_seconds": 72.9419,
+  "avg_seconds_per_request": 72.9419,
+  "avg_rpm": 0.77,
+  "avg_input_tpm": 691.38,
+  "peak_60s_rpm": 1,
+  "peak_60s_input_tpm": 902,
+  "peak_60s_total_tpm": 3532,
+  "known_cost_usd": 0,
+  "cost_usd": 0,
+  "requests": [
+    {
+      "provider": "openrouter",
+      "model": "nvidia/nemotron-3-ultra-550b-a55b:free",
+      "stage": "model_hierarchy",
+      "started_at": "2026-12-16T21:01:58.308943+00:00",
+      "prompt_bytes": 3928,
+      "input_tokens": 902,
+      "output_tokens": 2630,
+      "total_tokens": 3532,
+      "cost_usd": 0,
+      "status": "success",
+      "rate_limit_headers": {},
+      "reasoning_tokens": 2193,
+      "cost_source": "provider",
+      "served_model": "nvidia/nemotron-3-ultra-550b-a55b:free",
+      "served_endpoint": "Nvidia",
+      "finish_reason": "stop",
+      "seconds": 72.9419
+    }
+  ],
+  "source_name": "Week12.Lecture2(Contracts and MoUs).ppt",
+  "approach": "hybrid",
+  "started_at": "2026-12-16T21:01:52.977802+00:00",
+  "status": "success"
+}

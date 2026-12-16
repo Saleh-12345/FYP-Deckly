@@ -3,7 +3,7 @@
 
   Backend contract (app/server.py implements it):
 
-  POST /api/run   multipart form: file (.pptx), approach (see METHODS)
+  POST /api/run   multipart form: file; the server uses Title Hybrid for main uploads
   200 JSON:
   {
     "ids":            ["S1.1", "S1.2", ...],   every slide unit found in the deck
@@ -47,15 +47,6 @@ function el(tag, cls, text) {
   return node;
 }
 
-/* Settings and the last result are kept in this browser so both pages can share them. */
-function store(key, value) {
-  try {
-    if (value === undefined) return JSON.parse(localStorage.getItem(key));
-    localStorage.setItem(key, JSON.stringify(value));
-  } catch { /* storage blocked: the app still works, it just forgets */ }
-  return null;
-}
-const getMethod = () => store("cne:method") || "single";
 const demo = new URLSearchParams(location.search).has("demo");
 
 const DEMO = {
@@ -109,10 +100,7 @@ function initHistoryPicker() {
       select.replaceChildren();
       select.append(new Option(runs.length ? "Select a previous deck" : "No transformed decks yet", ""));
       (runs || []).forEach((run) => {
-        const date = new Date(run.transformed_at);
-        const when = Number.isNaN(date.getTime()) ? "" : " · " + date.toLocaleString();
-        const method = run.approach ? " · " + (METHODS[run.approach] || run.approach) : "";
-        select.append(new Option(run.filename + method + when, run.id));
+        select.append(new Option(run.filename, run.id));
       });
       select.disabled = !runs || !runs.length;
       status.textContent = runs && runs.length ? "" : "Completed runs will appear here.";
@@ -193,7 +181,6 @@ function initHome() {
     }
     const body = new FormData();
     body.append("file", file);
-    body.append("approach", getMethod());
     runBtn.disabled = true;
     const t0 = Date.now();
     const tick = () => setStatus("Processing… " + Math.round((Date.now() - t0) / 1000) + "s.");
@@ -406,12 +393,6 @@ async function showProviders() {
 
 function initEngineering() {
   initHistoryPicker();
-  const current = getMethod();
-  document.querySelectorAll('input[name="approach"]').forEach((r) => {
-    r.checked = r.value === current;
-    r.addEventListener("change", () => store("cne:method", r.value));
-  });
-
   $("run-info").hidden = true;
   $("empty").hidden = false;
   showProviders();
@@ -445,9 +426,9 @@ async function requireLogin() {
 }
 
 async function initLogin() {
-  let mode = "in";
   const next = new URLSearchParams(location.search).get("next") || "";
   const target = /^[\w-]+\.html$/.test(next) || next === "Engineering.html?evaluation" ? next : "index.html";
+  let mode = "in";
 
   const setMode = (m) => {
     mode = m;

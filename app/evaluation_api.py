@@ -84,7 +84,7 @@ def write_json(path, item):
 
 
 def private_output(root, owner):
-    return root / "evaluation" / str(owner)
+    return root / str(owner)
 
 
 def batch_path(root, owner, batch_id):
@@ -168,9 +168,8 @@ def execute_job(path, deck, args, state):
 
 
 def review_db(root):
-    target = root / "evaluation"
-    target.mkdir(parents=True, exist_ok=True)
-    connection = sqlite3.connect(target / "reviews.sqlite3")
+    root.mkdir(parents=True, exist_ok=True)
+    connection = sqlite3.connect(root / "reviews.sqlite3")
     connection.row_factory = sqlite3.Row
     connection.executescript("""
         CREATE TABLE IF NOT EXISTS review_studies(

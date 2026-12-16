@@ -7,10 +7,13 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
+from fastapi import HTTPException, Response
 from fastapi.testclient import TestClient
 from pptx import Presentation
+from starlette.requests import Request
 
 from app import server
+from web import server as legacy_server
 
 
 class EvaluationWorkflowTests(unittest.TestCase):
@@ -20,11 +23,52 @@ class EvaluationWorkflowTests(unittest.TestCase):
         replacement = patch.object(server, "OUTPUTS", Path(self.directory.name))
         replacement.start()
         self.addCleanup(replacement.stop)
+        uploads = patch.object(server, "UPLOADS", Path(self.directory.name) / "uploads")
+        uploads.start()
+        self.addCleanup(uploads.stop)
+        evaluation = patch.object(server, "EVALUATION_OUTPUTS", Path(self.directory.name) / "evaluation")
+        evaluation.start()
+        self.addCleanup(evaluation.stop)
         self.owner = 7
         server.app.dependency_overrides[server.current_user] = lambda: {"id": self.owner}
         self.addCleanup(server.app.dependency_overrides.pop, server.current_user)
         self.client = TestClient(server.app)
         self.addCleanup(self.client.close)
+
+    def test_local_sign_in_accepts_any_credentials_for_one_shared_account(self):
+        database = Path(self.directory.name) / "guest.db"
+        local = Request({"type": "http", "method": "GET", "scheme": "http", "path": "/",
+                         "query_string": b"", "headers": [], "client": ("127.0.0.1", 1234),
+                         "server": ("127.0.0.1", 8000)})
+        remote = Request({"type": "http", "method": "GET", "scheme": "http", "path": "/",
+                          "query_string": b"", "headers": [], "client": ("192.0.2.10", 1234),
+                          "server": ("192.0.2.1", 8000)})
+        with patch.object(server.accounts, "DB_PATH", database), patch.object(legacy_server.accounts, "DB_PATH", database):
+            server.accounts.init()
+            legacy_server.accounts.init()
+            with self.assertRaises(HTTPException):
+                server.current_user(local, None)
+            login_response = Response()
+            signed_in = server.login(server.Creds(email="not-an-email", password="anything"), login_response, local)
+            self.assertTrue(signed_in["guest"])
+            self.assertEqual(signed_in["email"], "guest@deckly.invalid")
+            token = login_response.headers["set-cookie"].split(";", 1)[0].split("=", 1)[1]
+            self.assertEqual(server.current_user(local, token)["id"], signed_in["id"])
+            register_response = Response()
+            registered = server.register(server.Creds(email="another-name", password="different"), register_response, local)
+            self.assertEqual(registered["id"], signed_in["id"])
+            with TestClient(legacy_server.app, client=("127.0.0.1", 1234)) as legacy_client:
+                response = legacy_client.post(
+                    "/api/auth/login",
+                    json={"email": "any-username", "password": "another-password"},
+                )
+                self.assertEqual(response.status_code, 200, response.text)
+                self.assertEqual(response.json()["id"], signed_in["id"])
+                self.assertEqual(legacy_client.get("/api/auth/me").json()["id"], signed_in["id"])
+            with self.assertRaises(HTTPException):
+                server.current_user(remote, None)
+            with self.assertRaises(HTTPException):
+                legacy_server.current_user(remote, None)
 
     def benchmark(self):
         presentation = Presentation()
@@ -46,7 +90,7 @@ class EvaluationWorkflowTests(unittest.TestCase):
         self.assertEqual(state["status"], "finished", state)
         self.assertEqual(state["rows"][0]["quality"]["placed_units"], 2)
         run_id = state["rows"][0]["run_id"]
-        run_file = server.OUTPUTS / "evaluation" / str(self.owner) / f"{run_id}.json"
+        run_file = server.EVALUATION_OUTPUTS / str(self.owner) / f"{run_id}.json"
         result = json.loads(run_file.read_text(encoding="utf-8"))
         result.pop("slides")
         run_file.write_text(json.dumps(result), encoding="utf-8")
@@ -59,11 +103,8 @@ class EvaluationWorkflowTests(unittest.TestCase):
         self.assertEqual(state["rows"][0]["question_count"], count_questions(saved.json()["pyramid"]))
         history = self.client.get("/api/history")
         self.assertEqual(history.status_code, 200, history.text)
-        saved_run = next(run for run in history.json()["runs"] if run["id"] == run_id)
-        self.assertEqual(saved_run["approach"], "local")
-        reopened = self.client.get(f"/api/history/{run_id}")
-        self.assertEqual(reopened.status_code, 200, reopened.text)
-        self.assertTrue(reopened.json()["slides"])
+        self.assertNotIn(run_id, {run["id"] for run in history.json()["runs"]})
+        self.assertEqual(self.client.get(f"/api/history/{run_id}").status_code, 404)
         return benchmark_id
 
     def test_blind_ratings_unlock_only_after_every_reviewer_submits(self):
@@ -118,6 +159,8 @@ class EvaluationWorkflowTests(unittest.TestCase):
             transformed = self.client.post("/api/run", data={"approach": "local"},
                                            files={"file": ("lecture.pptx", payload)})
         self.assertEqual(transformed.status_code, 200, transformed.text)
+        saved_upload = next(server.UPLOADS.glob("*.pptx"))
+        self.assertEqual(saved_upload.read_bytes(), payload)
 
         fingerprint = hashlib.sha256(payload).hexdigest()
         checked = self.client.post("/api/uploads/check", json={"sha256": fingerprint})
@@ -126,6 +169,48 @@ class EvaluationWorkflowTests(unittest.TestCase):
 
         different = self.client.post("/api/uploads/check", json={"sha256": hashlib.sha256(b"different").hexdigest()})
         self.assertEqual(different.json(), {"duplicate": False})
+
+    def test_main_upload_always_uses_title_hybrid(self):
+        with patch.object(server, "run_deck", return_value={"slides": []}) as run_deck:
+            response = self.client.post(
+                "/api/run",
+                data={"approach": "single"},
+                files={"file": ("lecture.pptx", b"test source")},
+            )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(run_deck.call_args.args[1], "hybrid")
+
+        legacy_upload = legacy_server.UploadFile(filename="lecture.pptx", file=io.BytesIO(b"test source"))
+        with patch.object(legacy_server, "run_deck", return_value={"slides": []}) as legacy_run, \
+                patch.object(legacy_server.accounts, "save_run", return_value="shared-run", create=True):
+            legacy_server.run(file=legacy_upload, user={"id": self.owner})
+        self.assertEqual(legacy_run.call_args.args[1], "hybrid")
+
+    def test_main_history_only_lists_title_hybrid_from_main_storage(self):
+        created_at = "2026-01-01T00:00:00+00:00"
+        entries = [
+            (server.OUTPUTS, "main-hybrid", "hybrid-deck.pptx", "hybrid"),
+            (server.OUTPUTS, "main-single", "single-deck.pptx", "single"),
+            (server.EVALUATION_OUTPUTS / str(self.owner), "evaluation-hybrid", "evaluation.pptx", "hybrid"),
+        ]
+        for root, run_id, filename, approach in entries:
+            root.mkdir(parents=True, exist_ok=True)
+            (root / f"{run_id}.json").write_text(json.dumps({
+                "run_id": run_id,
+                "source_name": filename,
+                "transformed_at": created_at,
+                "slides": [{"title": "Saved slide"}],
+                "meta": {"approach": approach},
+            }), encoding="utf-8")
+            (root / f"{run_id}.meta.json").write_text(json.dumps({
+                "id": run_id, "filename": filename, "transformed_at": created_at,
+            }), encoding="utf-8")
+
+        response = self.client.get("/api/history")
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual([run["id"] for run in response.json()["runs"]], ["main-hybrid"])
+        self.assertEqual(self.client.get("/api/history/main-single").status_code, 404)
+        self.assertEqual(self.client.get("/api/history/evaluation-hybrid").status_code, 404)
 
     def test_upload_route_accepts_each_supported_extension_and_rejects_others(self):
         for extension in (".ppt", ".pptx", ".pdf", ".docx"):
