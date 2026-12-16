@@ -182,6 +182,28 @@ body[data-evaluation-mode] .hero.compact nav { margin-bottom: 1.15rem; }
 #evaluation-report-body, #evaluation-quality-results { display: grid; min-width: 0; gap: .75rem; }
 .evaluation .benchmark-table th, .evaluation .benchmark-table td { font-variant-numeric: tabular-nums; }
 .evaluation .benchmark-table details { min-width: 8rem; }
+.benchmark-metrics-table { border: 1px solid var(--line); border-radius: 12px; background: var(--paper); }
+.benchmark-metrics-table table { min-width: 62rem; }
+.benchmark-metrics-table th, .benchmark-metrics-table td { padding: .55rem .65rem; border: 1px solid var(--line); vertical-align: middle; }
+.benchmark-metrics-table thead th { background: #f6ead7; }
+.benchmark-metrics-table tbody tr:nth-child(even) { background: #fffaf2; }
+.benchmark-metrics-table tbody th { white-space: nowrap; }
+.benchmark-sortable { cursor: pointer; user-select: none; }
+.benchmark-sortable:focus-visible { outline: 2px solid var(--orange-deep); outline-offset: -2px; }
+.benchmark-sort-arrow { margin-left: .3rem; color: var(--muted); font-size: .8rem; }
+.benchmark-sortable[aria-sort="ascending"] .benchmark-sort-arrow,
+.benchmark-sortable[aria-sort="descending"] .benchmark-sort-arrow { color: var(--orange-deep); }
+.benchmark-metric-tag { display: inline-block; padding: .15rem .45rem; border-radius: 999px; font-weight: 650; white-space: nowrap; }
+.metric-good { background: #e2f3e8; color: #155b33; }
+.metric-partial { background: #fff0c8; color: #654800; }
+.metric-bad { background: #fbe2df; color: #8b241c; }
+.metric-neutral { background: #f1eee8; color: #57483c; }
+.benchmark-metrics-table details { max-width: 15rem; font-size: .8rem; overflow-wrap: anywhere; }
+.benchmark-metrics-table details > summary { cursor: pointer; }
+.benchmark-metrics-table details p { margin: .3rem 0; }
+.benchmark-stage-breakdown > summary { font-weight: 650; }
+.benchmark-stage-list, .benchmark-stage-parts { margin: .3rem 0; padding-inline-start: 1.1rem; }
+.benchmark-stage-list > li + li, .benchmark-stage-parts > li + li { margin-top: .2rem; }
 
 .slide-viewer { position: relative; display: block; width: calc(100% - 7rem); margin-inline: auto; }
 .slide-nav-arrow { position: absolute; z-index: 2; top: 25%; transform: translateY(-50%); display: grid; place-items: center; width: 3rem; height: 3rem; padding: 0; border: 0; background: transparent; color: transparent; font-size: 0; }

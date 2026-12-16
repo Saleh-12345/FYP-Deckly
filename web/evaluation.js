@@ -91,7 +91,8 @@ async function request(path, {token, body, method = "GET"} = {}) {
   return data;
 }
 
-const seconds = value => value == null ? "—" : `${value.toFixed(3)} s`;
+const seconds = value => value == null || !Number.isFinite(Number(value)) ? "—" : `${Number(value).toFixed(1)} s`;
+const hasVisibleTime = value => typeof value === "number" && Number(value.toFixed(1)) > 0;
 const names = (methods, id) => methods[id] || id;
 const toLines = value => value.split("\n").map(line => line.trim()).filter(Boolean);
 const ratio = (counts, key) => {
@@ -207,52 +208,201 @@ function initializeBenchmarkForm(state, methods, config) {
 }
 
 function runLabel(methods, row) {
-  return row.phase === "methods" ? `${names(methods, row.approach)} · #${row.repeat}`
+  return row.phase === "methods" ? names(methods, row.approach)
     : `${row.requested_planner === "llm" ? "Model" : "Local"} planner`;
 }
 
-function renderMetrics(batch, methods, compare) {
+function metricRatio(value, total) {
+  return typeof value === "number" && typeof total === "number" && total > 0 ? value / total : null;
+}
+
+function metricValue(value, total) {
+  const ratio = metricRatio(value, total);
+  if (ratio == null) return {text: "N/A", tone: "neutral"};
+  return {
+    text: `${value} / ${total}`,
+    tone: ratio >= 1 ? "good" : ratio > 0 ? "partial" : "bad",
+  };
+}
+
+function renderMetrics(batch, methods) {
   const body = $("evaluation-report-body");
   body.replaceChildren();
-    const reports = batch.rows || [];
-    if (reports.length) {
-      const download = node("a", "Download benchmark CSV");
-      download.href = `${apiRoot}/benchmarks/${batch.id}/results.csv`;
-      body.append(download);
-    }
-    for (const [phase, heading] of [["methods", "Method runs"], ["planner_ab", "Slide-plan comparison"]]) {
-      const runs = reports.filter(row => row.phase === phase);
-      if (!runs.length) continue;
-      body.append(node("h3", heading));
-      body.append(table(["Run", "Status", "Time", "Attempts", "Input tokens", "Output tokens",
-        "Prompt bytes", "Cost", "Source IDs", "Formulas", "Defined terms", "Slowest stage", "Plan"], runs.map(row => {
-        const open = row.status !== "failed" ? button("Compare", () => compare(row.run_id)) : "—";
-        const quality = row.quality;
-        const label = runLabel(methods, row);
-        const bottleneck = row.bottleneck ? node("details") : "—";
-        if (row.bottleneck) {
-          bottleneck.append(node("summary", `${row.bottleneck.stage.replaceAll("_", " ")} · ${seconds(row.bottleneck.seconds)}`));
-          const stages = node("ul");
-          for (const [stage, detail] of Object.entries(row.stages)) {
-            stages.append(node("li", `${stage.replaceAll("_", " ")} · ${seconds(detail.seconds)}. ` +
-              `Provider ${seconds(detail.provider_seconds)}, retry wait ${seconds(detail.retry_wait_seconds)}, local ${seconds(detail.local_seconds)}.`));
-          }
-          bottleneck.append(stages);
+  const reports = batch.rows || [];
+  if (reports.length) {
+    const download = node("a", "Download benchmark CSV");
+    download.href = `${apiRoot}/benchmarks/${batch.id}/results.csv`;
+    body.append(download);
+  }
+
+  for (const [phase, heading] of [["methods", "Method runs"], ["planner_ab", "Slide-plan comparison"]]) {
+    const runs = reports.filter(row => row.phase === phase);
+    if (!runs.length) continue;
+    body.append(node("h3", heading));
+    let order = {key: "original", direction: 1};
+    const indexedRuns = runs.map((row, index) => ({row, index}));
+    const columns = [
+      {key: "status", label: "Status", value: row => ({success: 0, fallback: 1, failed: 2}[row.status] ?? 3)},
+      {key: "time", label: "Time", title: "Total elapsed time", value: row => row.total_seconds},
+      {key: "calls", label: "Attempts", title: "Model requests", value: row => row.request_count},
+      {key: "input_tokens", label: "Input tokens", title: "Input token count; marked partial when usage data is incomplete", value: row => row.input_tokens},
+      {key: "output_tokens", label: "Output tokens", title: "Output token count; marked partial when usage data is incomplete", value: row => row.output_tokens},
+      {key: "prompt_bytes", label: "Prompt bytes", value: row => row.prompt_bytes},
+      {key: "cost", label: "Cost", title: "Estimated cost in USD", value: row => row.cost_usd},
+      {key: "formulas", label: "Formulas", title: "Formulas preserved / detected", value: row => metricRatio(row.quality?.formulas_preserved, row.quality?.formulas_total)},
+      {key: "slowest_stage", label: "Slowest stage", title: "Slowest processing stage and elapsed time", value: row => row.bottleneck?.seconds},
+    ];
+    const frame = node("div", undefined, "benchmark-table benchmark-metrics-table");
+    frame.tabIndex = 0;
+    frame.setAttribute("role", "region");
+    frame.setAttribute("aria-label", `${heading} metrics table`);
+    const result = node("table");
+    const header = result.createTHead().insertRow();
+    const sortHeaders = new Map();
+    const sortArrows = new Map();
+    const methodHeader = node("th", "Run");
+    methodHeader.scope = "col";
+    header.append(methodHeader);
+    for (const column of columns) {
+      const cell = node("th");
+      cell.scope = "col";
+      if (column.title) cell.title = column.title;
+      cell.tabIndex = 0;
+      cell.className = "benchmark-sortable";
+      const label = node("span", column.label);
+      const arrow = node("span", "↕", "benchmark-sort-arrow");
+      cell.append(label, arrow);
+      const sort = () => {
+        order = order.key === column.key
+          ? {key: column.key, direction: -order.direction}
+          : {key: column.key, direction: 1};
+        renderHeaders();
+        renderRows();
+      };
+      cell.addEventListener("click", sort);
+      cell.addEventListener("keydown", event => {
+        if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          sort();
         }
-        const tokens = value => row.usage_unknown_requests ? (value ? `${value} (partial)` : "Unknown") : value;
-        const outcome = row.status === "failed" && row.rate_limited_requests ? "Rate limited" : row.status;
-        const failed = row.error || row.planner_fallback;
-        const statusCell = failed ? node("details") : outcome;
-        if (failed) statusCell.append(node("summary", outcome), node("p", failed));
-        return [label, statusCell, seconds(row.total_seconds), row.request_count,
-          tokens(row.input_tokens), tokens(row.output_tokens), row.prompt_bytes,
-          row.cost_usd == null ? "Unknown" : `$${row.cost_usd}`,
-          quality ? `${quality.placed_units}/${quality.source_units}` : "—",
-          quality ? `${quality.formulas_preserved}/${quality.formulas_total}` : "—",
-          quality ? `${quality.defined_terms_preserved}/${quality.defined_terms_total}` : "—",
-          bottleneck, open];
-      })));
+      });
+      sortHeaders.set(column.key, cell);
+      sortArrows.set(column.key, arrow);
+      header.append(cell);
     }
+    const tableBody = result.createTBody();
+    frame.append(result);
+
+    function renderCells(row) {
+      const quality = row.quality || {};
+      const tableRow = tableBody.insertRow();
+      const method = node("th", runLabel(methods, row));
+      method.scope = "row";
+      tableRow.append(method);
+
+      const outcome = row.status === "failed" && row.rate_limited_requests ? "Rate limited" : row.status;
+      const statusTone = row.status === "success" ? "good" : row.status === "failed" ? "bad" : "partial";
+      const statusCell = tableRow.insertCell();
+      statusCell.append(node("span", outcome, `benchmark-metric-tag metric-${statusTone}`));
+      const failure = row.error || row.planner_fallback;
+      if (failure) {
+        const details = node("details");
+        details.append(node("summary", "Details"), node("p", failure));
+        statusCell.append(details);
+      }
+
+      const formulas = metricValue(quality.formulas_preserved, quality.formulas_total);
+      const tokenMetric = value => ({
+        text: value == null || (row.usage_unknown_requests && !value)
+          ? "Unknown"
+          : `${value}${row.usage_unknown_requests ? " (partial)" : ""}`,
+        tone: value == null || (row.usage_unknown_requests && !value)
+          ? "neutral"
+          : row.usage_unknown_requests ? "partial" : "neutral",
+      });
+      const values = [
+        {text: seconds(row.total_seconds), tone: "neutral"},
+        {text: row.request_count ?? "—", tone: "neutral"},
+        tokenMetric(row.input_tokens),
+        tokenMetric(row.output_tokens),
+        {text: row.prompt_bytes ?? "—", tone: "neutral"},
+        {text: row.cost_usd == null ? "Unknown" : `$${row.cost_usd}`, tone: row.cost_usd == null ? "neutral" : "good"},
+        formulas,
+      ];
+      for (const item of values) {
+        const cell = tableRow.insertCell();
+        cell.append(node("span", String(item.text), `benchmark-metric-tag metric-${item.tone}`));
+      }
+      const stageCell = tableRow.insertCell();
+      if (row.bottleneck) {
+        const bottleneck = node("details", undefined, "benchmark-stage-breakdown");
+        bottleneck.append(node("summary", `${row.bottleneck.stage.replaceAll("_", " ")} · ${seconds(row.bottleneck.seconds)}`));
+        const stages = node("ul", undefined, "benchmark-stage-list");
+        const entries = Object.entries(row.stages || {}).filter(([stage, detail]) =>
+          stage === row.bottleneck.stage || hasVisibleTime(detail.seconds));
+        for (const [stage, detail] of entries) {
+          const parts = [
+            ["Provider", detail.provider_seconds],
+            ["Retry wait", detail.retry_wait_seconds],
+            ["Local", detail.local_seconds],
+          ].filter(([, value]) => hasVisibleTime(value));
+          if (stage === row.bottleneck.stage) {
+            for (const [label, value] of parts) stages.append(node("li", `${label} · ${seconds(value)}`));
+            continue;
+          }
+          const item = node("li");
+          const stageDetails = node("details");
+          stageDetails.append(node("summary", `${stage.replaceAll("_", " ")} · ${seconds(detail.seconds)}`));
+          if (parts.length) {
+            const breakdown = node("ul", undefined, "benchmark-stage-parts");
+            for (const [label, value] of parts) breakdown.append(node("li", `${label} · ${seconds(value)}`));
+            stageDetails.append(breakdown);
+          }
+          item.append(stageDetails);
+          stages.append(item);
+        }
+        if (stages.childElementCount) {
+          bottleneck.append(stages);
+          stageCell.append(bottleneck);
+        } else {
+          stageCell.textContent = `${row.bottleneck.stage.replaceAll("_", " ")} · ${seconds(row.bottleneck.seconds)}`;
+        }
+      } else {
+        stageCell.textContent = "—";
+      }
+    }
+
+    function renderRows() {
+      let sorted = indexedRuns.slice();
+      const column = columns.find(item => item.key === order.key);
+      if (column) {
+        sorted.sort((a, b) => {
+          const first = column.value(a.row);
+          const second = column.value(b.row);
+          if (first == null || Number.isNaN(first)) return second == null || Number.isNaN(second) ? a.index - b.index : 1;
+          if (second == null || Number.isNaN(second)) return -1;
+          const comparison = typeof first === "string" ? first.localeCompare(second) : first - second;
+          return comparison * order.direction || a.index - b.index;
+        });
+      }
+      tableBody.replaceChildren();
+      for (const {row} of sorted) renderCells(row);
+    }
+
+    function renderHeaders() {
+      for (const column of columns) {
+        const active = order.key === column.key;
+        const arrow = active ? (order.direction === 1 ? "↑" : "↓") : "↕";
+        sortArrows.get(column.key).textContent = arrow;
+        sortHeaders.get(column.key).setAttribute("aria-sort", active ? (order.direction === 1 ? "ascending" : "descending") : "none");
+        sortHeaders.get(column.key).setAttribute("aria-label", `${column.label}, sort ${active ? (order.direction === 1 ? "ascending" : "descending") : "ascending"}`);
+      }
+    }
+
+    renderHeaders();
+    renderRows();
+    body.append(frame);
+  }
 }
 
 function pressOnly(group, attribute, selected) {
@@ -318,7 +468,7 @@ function initializeComparison(methods) {
     $("comparison-swap").disabled = available.length < 2 || selects.left.value === selects.right.value;
     pressOnly(controls, "view", mode);
     if (showingMetrics) {
-      if (batch) renderMetrics(batch, methods, choose);
+      if (batch) renderMetrics(batch, methods);
       return;
     }
     await Promise.all(Object.entries(selects).map(async ([side, select]) => {
