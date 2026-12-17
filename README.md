@@ -11,7 +11,7 @@ The shortest setup is:
 1. Install **Python 3.10 or newer**.
 2. Download this project as a ZIP and extract it.
 3. Add an API key to the project `.env` file.
-4. Run `run.bat` on Windows or `run.sh` on macOS/Linux.
+4. Run `run.bat` on Windows or `run.sh` on macOS/Linux. The development server reloads when files in `app/` or `web/` change.
 5. Open <http://localhost:8000>.
 
 ### Windows
@@ -86,6 +86,8 @@ python3 -m uvicorn app.server:app --host 127.0.0.1 --port 8000
 
 Then open <http://localhost:8000>.
 
+For automatic reload during development, add `--reload --reload-dir app --reload-dir web` to the Uvicorn command. Keep that terminal open while using the app.
+
 ## API keys
 
 At least one provider key is required. Google Gemini is the recommended starting key:
@@ -142,6 +144,8 @@ Git tracks `data/uploads/`, `data/outputs/`, and `data/evaluation/` so their con
 5. `app/pipeline/check_details.py` compares formulas and bold terms with the generated plan.
 6. `app/pipeline/slide_plan.py` creates a slide-by-slide plan.
 7. `app/server.py` saves and serves the result, while `web/` provides the browser interface.
+
+**Chaptered Hybrid** is an optional method for longer lectures. It finds boundaries in the original slide order, builds a Title Hybrid question tree within each chapter, then uses short chapter summaries to connect the trees under one opening question. Short inputs with one chapter skip the connecting call. If a model call fails, Deckly keeps the affected chapter or opening usable with local rules and records the fallback in the benchmark.
 
 If an image contains text, RapidOCR attempts to recognize it. If OCR fails or no text is available, the original image is still preserved and a warning or placeholder is included instead of silently discarding it.
 
@@ -230,13 +234,19 @@ The [mid-defense pilot](docs/mid-defense-pilot.md) includes the preparation comm
 
 Build the editable CS mid-defense presentation and worked examples with `.venv/bin/python -m evaluation.defense_deck`. The packet uses saved benchmark results and labels provider failures. It keeps the edited worked lessons separate from automatic study exports.
 
-In **Compare plans → Slide composition**, select a saved run and compare the linear export with Rules, Single prompt, and Hybrid. All four start from the same question plan. Rules selects source excerpts and assigns layouts locally. Single prompt selects evidence and layouts for the full plan. Hybrid sends the rules draft for sections with images or many candidate facts. The benchmark pins the same model for both model methods and provides editable PowerPoints and a CSV.
+In **Compare plans → Slide composition**, select a saved run and compare Linear export, Rules, Single prompt, Hybrid, and Teaching briefs. All five use one slide per source page plus a question-led opening when the saved plan has one. Linear export follows source order. The other methods follow the saved question sequence and select the visible evidence for each page. Teaching briefs asks for a cited takeaway and supporting facts. If the selection cannot fit, the composer uses the rules selection. The benchmark uses one pinned model for the model methods and reports editable PowerPoints, applied briefs, and rule repairs.
 
-The default PowerPoint download uses Rules. It gives source images their own space alongside or above text from the same original slide when available. The renderer preserves aspect ratio and keeps the original source text in speaker notes. The comparison reports visible-source coverage separately from coverage that includes notes, along with image retention, same-page context, latency, and token usage.
+To compare chaptering against its closest baseline, run the same full slide range with `--methods hybrid chaptered`. Chapters run one at a time by default. Set `DECKLY_CHAPTER_WORKERS=2` for a separate parallel run when the provider's quota allows it. Record the worker count with the results. With parallel chapters, adjusted latency excludes time when every active chapter was blocked on provider waits or failed requests. Provider attempt and wait totals can overlap across chapters.
+
+The default PowerPoint download uses Rules. The composer uses source headings, keeps diagrams on the same page as their explanation, and puts dense details and complete pseudocode in speaker notes. PowerPoint compatibility graphics can preserve equations and diagrams that the text extractor cannot read. LibreOffice converts embedded Windows metafiles to PNG for slide previews. The comparison reports visible-source coverage, coverage including notes, image retention, latency, and token usage.
 
 Open **Engineering → Evaluation → Compare plans** to put two runs from the same benchmark side by side. The question pyramids appear first, with controls for the full slide plans and metrics. **Run benchmark** lets you upload a supported file or select an APSP sample section, then choose the methods and an explicit model. For DOCX, use range 1–1; PDF ranges refer to pages. Older saved runs keep their original questions.
 
-Open **Quality review** to combine saved benchmarks with matching methods and model settings. Add each topic’s required concepts and learning dependencies, then create a review and share a different link with each reviewer. Reviewers can use their links on the same Deckly server without accounts. Each link shows the randomized plans and their source slides. Ratings stay editable until submitted, and the study owner can compare and export the results once everyone submits.
+In **Evaluation → Compare plans**, select a finished benchmark and click **Create blind slide review**. This uses successful methods from one repeat, exported with the default slide composer. To compare layout methods on a fixed plan, use **Create blind layout review** under **Slide composition** after benchmarking the layouts. Slide previews require LibreOffice and Poppler’s `pdftoppm` on the server. Older benchmarks may ask for the exact original PowerPoint or PDF once.
+
+Copy the share link from **Quality review**. It works without an account on any device that can reach the Deckly server. The first comparison pairs the original with a variant. Up to two variant-versus-variant comparisons follow. The review randomizes A/B placement and rotates the matchups across reviewers. Reviewers browse the rendered slides and pick A, B, or a tie for curiosity, clarity, and study preference. These votes measure perceived quality. The study owner can see totals and export a CSV as reviews finish.
+
+The **Create a checklist review** form under **Quality review** supports topics with required concepts and learning dependencies. It gives each reviewer a separate link and unlocks its results once all invited reviewers submit.
 
 Install the project requirements. The embedding methods load MiniLM through FastEmbed on first use and cache its model files in `data/cache/embeddings`.
 
@@ -248,7 +258,7 @@ To reproduce the Floyd–Warshall subsection comparison with a configured Gemini
   --max-output-tokens 1800 --repeats 3 --planner-ab
 ```
 
-Every method receives the same extracted slide IDs and uses the local slide-plan renderer. The benchmark bypasses Deckly's response cache, pins every generative call and checks the returned model ID. Local-only makes no generative calls. For OpenRouter, pass an explicit model and `--endpoint` to restrict routing to one provider. Temporary rate limits retry the same request using the provider's retry delay or exponential backoff. Each run can wait up to 900 seconds by default. Set `LLM_RATE_LIMIT_WAIT_SECONDS` for Home and Evaluation, or pass `--retry-wait-limit` in the benchmark CLI.
+Every method receives the same extracted slide IDs and uses the local slide-plan renderer. The benchmark bypasses Deckly's response cache, pins every generative call and checks the returned model ID. Local-only makes no generative calls. For OpenRouter, pass an explicit model and `--endpoint` to restrict routing to one provider. Temporary rate limits, server errors and timeouts retry the current request using the provider's retry delay or exponential backoff. A provider can remain unreachable for up to 120 seconds by default. Normal processing time is separate from this retry allowance. Set `LLM_RATE_LIMIT_WAIT_SECONDS` for Home and Evaluation, or pass `--retry-wait-limit` in the benchmark CLI. Evaluation reports provider wait and failed request time separately from adjusted latency, while elapsed time includes both. If the provider cannot recover within the retry allowance, its row is recorded as **Provider unavailable** and excluded from completed-method scores.
 
 `--planner-ab` also times the local and LLM planners on the same saved question tree. Evaluation-page benchmark results appear in **Engineering** and under `data/evaluation/<owner-id>/benchmarks/<benchmark-id>/`. The JSON includes per-attempt provider timing, retry waits, and the slowest stage. The quality scores measure ID coverage, exact source retention, and tree structure. Review the saved plans to assess teaching order and the usefulness of the questions.
 

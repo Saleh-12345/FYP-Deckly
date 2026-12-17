@@ -1,0 +1,8 @@
+Plan one focal teaching slide for each supplied section. The section question is a transition. Select one source fact that answers it or states the section's takeaway and up to two facts that make that takeaway understandable.
+
+Use explanation for a mechanism or rule. Use comparison only when two evidence facts describe different alternatives under the same criterion. Use worked_example only when the source already works through a concrete example. For a comparison, present the two alternatives as the evidence and their conclusion as the takeaway. For a worked example, order the two evidence facts as the setup and reasoning, with the result as the takeaway.
+
+Return JSON in this form: {"briefs":[{"section":"B2","mode":"explanation","takeaway":"B2F1","evidence":["B2F2"]}]}. Use two evidence IDs for comparisons and worked examples. Use distinct IDs from the current section. Include each section once. The original facts are rendered verbatim, so return only IDs and the mode. Favor facts that fit together in fewer than 38 words total. Keep qualifications attached to their claims. The renderer separately preserves unselected equations, pseudocode, and original source notes.
+
+Sections:
+<<SECTIONS>>

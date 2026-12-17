@@ -13,7 +13,7 @@ def plan_in_code(pyramid, units, lesson=None):
         lesson, _ = compose({"pyramid": pyramid, "slides": make_slides(pyramid, units, [])}, "rules", {})
     lines = []
     for number, (card, scene) in enumerate(zip(lesson_cards(lesson), lesson), 1):
-        lines.append(f"Slide {number} · {card['topic']} · {card['title']}")
+        lines.append(f"Slide {number} · {card['title']}")
         if card.get("setup"):
             lines.append("Think first: " + card["setup"])
         if card.get("question"):
@@ -47,7 +47,7 @@ def write_plan(pyramid, units, stats, planner="llm", *, lesson=None):
         if llm.prompt_exceeds_budget(text):
             raise llm.PromptTooLarge("The slide-plan prompt exceeds the configured budget.")
         plan = llm.ask_text(text, "deck", stats).strip()
-    except llm.ModelMismatch:
+    except (llm.ProviderUnavailable, llm.ModelMismatch):
         raise
     except llm.LLMError as exc:
         stats["planner"] = "local"

@@ -48,13 +48,17 @@ class EvaluationWorkflowTests(unittest.TestCase):
             server.accounts.init()
             legacy_server.accounts.init()
             with self.assertRaises(HTTPException):
-                server.current_user(None)
+                server.current_user(local, None)
             login_response = Response()
             signed_in = server.login(server.Creds(email="not-an-email", password="anything"), login_response, local)
             self.assertTrue(signed_in["guest"])
             self.assertEqual(signed_in["email"], "guest@deckly.invalid")
             token = login_response.headers["set-cookie"].split(";", 1)[0].split("=", 1)[1]
-            self.assertEqual(server.current_user(token)["id"], signed_in["id"])
+            local_user = server.current_user(local, token)
+            self.assertEqual(local_user["id"], signed_in["id"])
+            self.assertTrue(local_user["dev_admin"])
+            with self.assertRaises(HTTPException):
+                server.current_user(remote, token)
             register_response = Response()
             registered = server.register(server.Creds(email="another-name", password="different"), register_response, local)
             self.assertEqual(registered["id"], signed_in["id"])
@@ -111,6 +115,96 @@ class EvaluationWorkflowTests(unittest.TestCase):
         self.assertTrue(reopened.json()["slides"])
         return benchmark_id
 
+    def test_blind_slide_pairs_save_once_and_reveal_results_only_to_owner(self):
+        batch_id = self.benchmark()
+        output = server.EVALUATION_OUTPUTS / str(self.owner)
+        folder = output / "benchmarks" / batch_id
+        report = folder / "results.json"
+        row = json.loads(report.read_text(encoding="utf-8"))[0]
+        original_plan = (output / f'{row["run_id"]}.json').read_text(encoding="utf-8")
+        variants = [row]
+        for approach, repeat in (("hybrid", row["repeat"]), ("embedding", row["repeat"] + 1)):
+            (output / f"{approach}.json").write_text(original_plan, encoding="utf-8")
+            variants.append({**row, "approach": approach, "run_id": approach, "repeat": repeat})
+        report.write_text(json.dumps(variants), encoding="utf-8")
+        url = f"/api/evaluation/benchmarks/{batch_id}/pair-review"
+        retained = folder / "original.pptx"
+        payload = retained.read_bytes()
+        retained.unlink()
+        self.assertEqual(self.client.post(url).status_code, 428)
+        self.assertEqual(self.client.post(url, files={"file": ("topic.pptx", b"wrong")}).status_code, 400)
+
+        def rasterize(source, target, tools, selected_pages=None):
+            target.mkdir()
+            (target / "1.png").write_bytes(b"slide preview")
+            self.assertEqual(source.suffix, ".pptx")
+            if selected_pages is not None:
+                self.assertEqual(tuple(selected_pages), (1, 1))
+                self.assertEqual(source.read_bytes(), payload)
+            return 1
+
+        with patch("app.pair_review.shutil.which", return_value="/bin/tool"), patch("app.pair_review.rasterize", rasterize):
+            created = self.client.post(url, files={"file": ("topic.pptx", payload)})
+            self.assertEqual(created.status_code, 202, created.text)
+            study_id = created.json()["id"]
+            owner_url = f"/api/evaluation/pair-reviews/{study_id}"
+            for _ in range(100):
+                state = self.client.get(owner_url).json()
+                if state["status"] != "rendering":
+                    break
+                time.sleep(.02)
+        self.assertEqual(state["status"], "ready", state)
+        self.assertEqual(len(state["counts"]), 3)
+        self.assertEqual(retained.read_bytes(), payload)
+        join_url = f"/api/evaluation/pair-reviewer/{study_id}/join"
+        self.assertEqual(self.client.post(join_url).status_code, 404)
+        session = self.client.post(join_url, headers={"Authorization": "Bearer " + state["share"]})
+        self.assertEqual(session.status_code, 201, session.text)
+        headers = {"Authorization": "Bearer " + session.json()["token"]}
+        reviewer_url = "/api/evaluation/pair-reviewer"
+        review = self.client.get(reviewer_url, headers=headers).json()
+        self.assertEqual(set(review["pairs"][0]), {"id", "pages"})
+        self.assertEqual(len(review["pairs"]), 2)
+        pair = review["pairs"][0]["id"]
+        slide_url = f"{reviewer_url}/{pair}/slide/0/1"
+        self.assertEqual(self.client.get(slide_url).status_code, 404)
+        self.assertEqual(self.client.get(slide_url, headers=headers).content, b"slide preview")
+        vote = {"engagement": "a", "clarity": "b", "study_preference": "tie", "comment": "=1+1"}
+        last = review["pairs"][1]["id"]
+        self.assertEqual(self.client.put(f"{reviewer_url}/{last}", json=vote, headers=headers).status_code, 409)
+        for _ in range(2):
+            self.assertEqual(self.client.put(f"{reviewer_url}/{pair}", json=vote, headers=headers).status_code, 200)
+        self.assertEqual(self.client.get(owner_url).json()["votes"], [])
+        self.assertEqual(self.client.put(f"{reviewer_url}/{last}", json=vote, headers=headers).status_code, 200)
+        self.assertTrue(self.client.get(reviewer_url, headers=headers).json()["submitted"])
+        self.assertEqual([item["group"] for item in self.client.get(owner_url).json()["votes"]],
+                         ["Original vs variant", "Variant vs variant"])
+        self.assertIn("'=1+1", self.client.get(owner_url + "/results.csv").text)
+        self.owner += 1
+        self.assertEqual(self.client.get(owner_url).status_code, 404)
+
+    def test_home_deck_job_reports_provider_wait_and_is_account_scoped(self):
+        def transform(path, approach, stats):
+            stats["on_provider_wait"]("groq", 3, "provider_http")
+            job = Path(self.directory.name) / "deck-jobs" / f"{path.stem}.json"
+            progress = json.loads(job.read_text(encoding="utf-8"))
+            self.assertEqual(progress["status"], "running")
+            self.assertIn("Waiting for Groq", progress["message"])
+            self.assertGreater(progress["retry_at"], time.time())
+            stats["on_provider_wait"]("groq", None, "provider_http")
+            return {"slides": []}
+
+        with patch.object(server, "run_deck", side_effect=transform):
+            queued = self.client.post("/api/deck-jobs", data={"approach": "hybrid"},
+                                      files={"file": ("topic.pptx", b"source")})
+        self.assertEqual(queued.status_code, 202, queued.text)
+        url = f'/api/deck-jobs/{queued.json()["id"]}'
+        state = self.client.get(url).json()
+        self.assertEqual(state["status"], "finished")
+        self.assertIsNone(state["retry_at"])
+        self.owner += 1
+        self.assertEqual(self.client.get(url).status_code, 404)
+
     def test_benchmark_owner_can_download_powerpoint_for_a_method_run(self):
         benchmark_id = self.benchmark()
         url = f"/api/evaluation/benchmarks/{benchmark_id}"
@@ -120,7 +214,7 @@ class EvaluationWorkflowTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         deck = Presentation(io.BytesIO(response.content))
         text = "\n".join(shape.text for slide in deck.slides for shape in slide.shapes if shape.has_text_frame)
-        self.assertIn("Think first", text)
+        self.assertIn("intermediate vertex", text)
         self.assertIn("S1.1", text)
         self.owner = 8
         self.assertEqual(self.client.get(export).status_code, 404)

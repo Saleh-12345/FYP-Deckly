@@ -1,0 +1,6 @@
+Connect these ordered chapters into one question-led lesson. The chapter trees already assign the source content. Preserve their order and make each chapter question a distinct step toward solving the opening puzzle. Ground the opening in the supplied material. Use an optional short prediction prompt as setup.
+
+Return JSON with the shape {"question":"Opening puzzle?","setup":"Optional prediction","chapters":[{"id":"C1","question":"Question that leads into C1?"}]}. Include every listed chapter ID exactly once, in the supplied order. Keep each question concise. Do not copy or change the evidence.
+
+Chapters:
+<<CHAPTERS>>

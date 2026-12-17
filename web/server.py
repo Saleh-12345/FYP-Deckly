@@ -22,7 +22,7 @@ if _env.exists():
             os.environ.setdefault(k.strip(), v.strip().strip('"').strip("'"))
 
 from app import accounts  # noqa: E402
-from app.local_guest import local_guest  # noqa: E402
+from app.local_guest import GUEST_EMAIL, local_guest  # noqa: E402
 from app.pipeline.extract import SUPPORTED_EXTENSIONS  # noqa: E402
 from app.pipeline.run_deck import NotBuilt, run_deck  # noqa: E402
 
@@ -57,6 +57,8 @@ class GoogleToken(BaseModel):
 
 def _clean_email(email):
     email = email.strip().lower()
+    if email == GUEST_EMAIL:
+        raise HTTPException(400, "This address is reserved for localhost sign-in.")
     if "@" not in email or "." not in email.split("@")[-1]:
         raise HTTPException(400, "Enter a valid email address.")
     return email

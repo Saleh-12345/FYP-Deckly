@@ -86,12 +86,25 @@ async function request(path, {token, body, method = "GET"} = {}) {
   const data = await response.json().catch(() => ({}));
   if (!response.ok) {
     const invalid = Array.isArray(data.detail) && data.detail[0]?.msg;
-    throw new Error(typeof data.detail === "string" ? data.detail : invalid || "That request could not be completed.");
+    const error = new Error(typeof data.detail === "string" ? data.detail : invalid || "That request could not be completed.");
+    error.status = response.status;
+    throw error;
   }
   return data;
 }
 
 const seconds = value => value == null || !Number.isFinite(Number(value)) ? "—" : `${Number(value).toFixed(1)} s`;
+const jobMessage = job => job.retry_at
+  ? `${job.message} Retrying in ${Math.max(0, Math.ceil(job.retry_at - Date.now() / 1000))}s.`
+  : job.message;
+const providerWait = row => row.provider_wait_seconds ?? row.retry_wait_seconds ?? row.rate_limit_wait_seconds;
+const displayStatus = row => {
+  if (row.status === "failed" && row.requests?.length && row.requests.every(attempt =>
+    attempt.http_status === 408 || (attempt.http_status >= 500 && attempt.http_status < 600))) {
+    return "provider_unavailable";
+  }
+  return row.status;
+};
 const hasVisibleTime = value => typeof value === "number" && Number(value.toFixed(1)) > 0;
 const names = (methods, id) => methods[id] || id;
 const toLines = value => value.split("\n").map(line => line.trim()).filter(Boolean);
@@ -152,6 +165,8 @@ function initializeBenchmarkForm(state, methods, config) {
     const index = name.lastIndexOf(".");
     return index < 0 ? "" : name.slice(index).toLowerCase();
   };
+  let countRequest = 0;
+  let selectedCount;
   const applySection = () => {
     if (fields.section.value) {
       [fields.first_slide.value, fields.last_slide.value] = fields.section.value.split("-");
@@ -168,14 +183,30 @@ function initializeBenchmarkForm(state, methods, config) {
     if (sample) applySection();
     else {
       fields.first_slide.value = "1";
-      fields.last_slide.value = singleDocument ? "1" : "10";
+      fields.last_slide.value = singleDocument ? "1" : selectedCount || "1";
     }
   };
   fields.provider.addEventListener("change", setModel);
   fields.source.addEventListener("change", syncSource);
   fields.file.addEventListener("change", () => {
-    $("evaluation-file-name").textContent = fields.file.files[0]?.name || "No file selected";
+    const file = fields.file.files[0];
+    $("evaluation-file-name").textContent = file?.name || "No file selected";
+    selectedCount = undefined;
+    const requestId = ++countRequest;
     syncSource();
+    if (!file || fileExtension(file.name) === ".docx") return;
+    const statusCount = $("evaluation-slide-count");
+    statusCount.textContent = "Counting slides…";
+    const body = new FormData();
+    body.append("file", file);
+    request("/slide-count", {method: "POST", body}).then(result => {
+      if (requestId !== countRequest || fields.file.files[0] !== file) return;
+      selectedCount = result.count;
+      fields.last_slide.value = String(result.count);
+      statusCount.textContent = `${result.count} slides detected`;
+    }).catch(error => {
+      if (requestId === countRequest) statusCount.textContent = error.message;
+    });
   });
   fields.section.addEventListener("change", applySection);
   for (const range of [fields.first_slide, fields.last_slide]) {
@@ -252,10 +283,10 @@ function renderMetrics(batch, methods, compare) {
     let order = {key: "original", direction: 1};
     const indexedRuns = runs.map((row, index) => ({row, index}));
     const columns = [
-      {key: "status", label: "Status", value: row => ({success: 0, fallback: 1, failed: 2}[row.status] ?? 3)},
+      {key: "status", label: "Status", value: row => ({success: 0, fallback: 1, provider_unavailable: 2, failed: 3}[displayStatus(row)] ?? 4)},
       {key: "latency", label: "Latency", value: row => row.latency_seconds},
       {key: "time", label: "Elapsed", title: "Total elapsed time", value: row => row.total_seconds},
-      {key: "rate_limit_wait", label: "Rate-limit wait", value: row => row.rate_limit_wait_seconds},
+      {key: "provider_wait", label: "Provider wait", value: providerWait},
       {key: "failed_time", label: "Failed attempt time", value: row => row.failed_request_seconds},
       {key: "calls", label: "Attempts", title: "Model requests", value: row => row.request_count},
       {key: "question_count", label: "Questions", title: "Generated question count, including the main question", value: row => row.question_count},
@@ -320,8 +351,9 @@ function renderMetrics(batch, methods, compare) {
       method.scope = "row";
       tableRow.append(method);
 
-      const outcome = row.status === "failed" && row.rate_limited_requests ? "Rate limited" : row.status;
-      const statusTone = row.status === "success" ? "good" : row.status === "failed" ? "bad" : "partial";
+      const status = displayStatus(row);
+      const outcome = {provider_unavailable: "Provider unavailable", failed: "Method error"}[status] || status;
+      const statusTone = status === "success" ? "good" : status === "failed" ? "bad" : "partial";
       const statusCell = tableRow.insertCell();
       statusCell.append(node("span", outcome, `benchmark-metric-tag metric-${statusTone}`));
       const failure = row.error || row.planner_fallback;
@@ -345,7 +377,7 @@ function renderMetrics(batch, methods, compare) {
       const values = [
         {text: seconds(row.latency_seconds), tone: "neutral"},
         {text: seconds(row.total_seconds), tone: "neutral"},
-        {text: seconds(row.rate_limit_wait_seconds), tone: "neutral"},
+        {text: seconds(providerWait(row)), tone: "neutral"},
         {text: seconds(row.failed_request_seconds), tone: "neutral"},
         {text: row.request_count ?? "—", tone: "neutral"},
         {text: row.question_count_unavailable ? "Unavailable" : row.question_count ?? "—", tone: "neutral"},
@@ -515,19 +547,23 @@ function compositionMarkup(report, url) {
     const name = node("div", row.label);
     if (row.error) {
       const error = node("details");
-      error.append(node("summary", "Failed"), node("p", row.error));
+      const outcome = {provider_unavailable: "Provider unavailable", failed: "Method error", fallback: "Rules fallback"};
+      error.append(node("summary", outcome[displayStatus(row)] || "Details"), node("p", row.error));
       name.append(error);
+    } else if (row.status === "fallback") {
+      name.append(node("p", "Rules fallback", "muted"));
     }
-    return [name, artifact, quality?.slides ?? "—", seconds(row.latency_seconds),
+    return [name, artifact, quality?.slides ?? "—", seconds(row.latency_seconds), seconds(row.total_seconds),
+      seconds(providerWait(row)), seconds(row.failed_request_seconds),
       row.request_count && row.usage_unknown_requests ? "Partial" : (row.total_tokens ?? "—"),
       ratio(quality?.source_in_notes_or_on_slide, quality?.source_units),
       ratio(quality?.source_on_slide, quality?.source_units),
       ratio(quality?.images_embedded, quality?.images),
       ratio(quality?.images_with_same_page_context, quality?.images),
-      quality?.image_bounds_violations ?? "—", row.model_sections_repaired ?? "—"];
+      quality?.image_bounds_violations ?? "—", row.teaching_briefs_applied ?? "—", row.model_sections_repaired ?? "—"];
   });
-  return [link, table(["Method", "Slides file", "Slides", "Latency", "Tokens", "Source in slides or notes",
-    "Source visible", "Images embedded", "Images with same-page text", "Image region violations", "Rule repairs"], rows)];
+  return [link, table(["Method", "Slides file", "Slides", "Latency", "Elapsed", "Provider wait", "Failed attempt time", "Tokens", "Source in slides or notes",
+    "Source visible", "Images embedded", "Images with same-page text", "Image region violations", "Briefs applied", "Rule repairs"], rows)];
 }
 
 function comparisonPlanMarkup(plan) {
@@ -623,7 +659,7 @@ function comparisonSlidesMarkup(slides, visuals) {
   return frame;
 }
 
-function initializeComparison(methods) {
+function initializeComparison(methods, createPairReview) {
   const benchmark = $("evaluation-report");
   const status = $("evaluation-report-status");
   const controls = $("comparison-views");
@@ -670,7 +706,7 @@ function initializeComparison(methods) {
       try {
         let result = await request(url, start ? {method: "POST"} : {});
         while (result.status === "running" && current === revision) {
-          status.textContent = result.message;
+          status.textContent = jobMessage(result);
           await new Promise(resolve => setTimeout(resolve, 1500));
           if (current === revision) result = await request(url);
         }
@@ -678,7 +714,10 @@ function initializeComparison(methods) {
         const compareLayouts = button(result.status === "finished" ? "Rerun layout benchmark" : "Benchmark layouts",
           () => refresh(true));
         if (result.status === "finished") {
-          article.replaceChildren(...compositionMarkup(result, url), compareLayouts);
+          const review = result.current_layout
+            ? pairReviewAction("Create blind layout review", batch.id, run.run_id, createPairReview)
+            : node("p", "Rerun the layout benchmark to compare decks made with the updated composer.", "muted");
+          article.replaceChildren(...compositionMarkup(result, url), review, compareLayouts);
         } else {
           status.textContent = result.message || "Compare slide layouts using this same saved question plan.";
           article.replaceChildren(status, compareLayouts);
@@ -764,6 +803,9 @@ function initializeComparison(methods) {
   return async function load(batchId, focusedRun) {
     const current = ++loadRevision;
     revision += 1;
+    const action = $("evaluation-pair-action");
+    action.hidden = true;
+    action.replaceChildren();
     controls.hidden = panes.hidden = metrics.hidden = true;
     metrics.replaceChildren();
     const lastBatch = batch?.id;
@@ -783,6 +825,8 @@ function initializeComparison(methods) {
       mode = rows.some(row => row.phase === "methods") ? "metrics" : "pyramid";
       available = rows.filter(row => row.status === "success" || row.status === "fallback");
       const finished = available.filter(row => row.phase === "methods");
+      action.hidden = new Set(finished.filter(row => row.status === "success").map(row => row.approach)).size < 2;
+      if (!action.hidden) action.append(pairReviewAction("Create blind slide review", batchId, "", createPairReview));
       const left = finished.find(row => row.approach === "embedding") || finished[0] || available[0];
       const right = finished.find(row => row.approach === "retrieval" && row.repeat === left?.repeat)
         || finished.find(row => row.approach !== left?.approach && row.repeat === left?.repeat)
@@ -894,6 +938,106 @@ function renderQuality(result, studyId, methods) {
   }
 }
 
+function pairReviewAction(label, batchId, runId, onCreate) {
+  const area = node("div", undefined, "evaluation-actions");
+  const feedback = node("span");
+  feedback.setAttribute("role", "status");
+  const original = node("input");
+  original.type = "file";
+  original.accept = ".ppt,.pptx,.pdf";
+  const attachment = field("Original benchmark file", original);
+  attachment.hidden = true;
+  const create = button(label, async () => {
+    const body = new FormData();
+    if (runId) body.append("run_id", runId);
+    if (original.files[0]) body.append("file", original.files[0]);
+    create.disabled = true;
+    feedback.textContent = "Creating slide review…";
+    try {
+      await onCreate(batchId, body);
+      feedback.textContent = "";
+    } catch (error) {
+      feedback.textContent = error.message;
+      if (error.status === 428) {
+        attachment.hidden = false;
+        original.focus();
+      }
+    } finally {
+      create.disabled = false;
+    }
+  });
+  create.classList.add("evaluation-primary");
+  original.addEventListener("change", () => { if (original.files.length) create.click(); });
+  area.append(create, attachment, feedback);
+  return area;
+}
+
+async function showPairStudy(studyId, methods, status, invites) {
+  const url = "/pair-reviews/" + studyId;
+  let review = await request(url);
+  if ($("evaluation-study").value !== studyId) return;
+  if (!review.share) {
+    status.textContent = review.message || "Rendering was interrupted. Create the review again from its benchmark.";
+    return;
+  }
+  const share = new URL("Engineering.html?evaluation", location.href);
+  share.hash = new URLSearchParams({pairs: `${studyId}.${review.share}`});
+  const link = node("a", "Open review");
+  link.href = share.href;
+  link.target = "_blank";
+  link.rel = "noopener noreferrer";
+  const input = node("input");
+  input.readOnly = true;
+  input.value = share.href;
+  input.addEventListener("focus", () => input.select());
+  const copy = button("Copy review link", async () => {
+    try {
+      await navigator.clipboard.writeText(share.href);
+      copy.textContent = "Copied";
+    } catch {
+      input.focus();
+    }
+  });
+  copy.classList.add("evaluation-primary");
+  const actions = node("div", undefined, "evaluation-actions");
+  actions.append(copy, link);
+  invites.replaceChildren(field("Share this link with all reviewers", input), actions);
+  const local = ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname);
+  invites.append(node("p", local
+    ? "This is a localhost link. For other devices, share the link from a Deckly address they can reach."
+    : "Reviewers can open the link without signing in.", "muted"));
+  while (review.status === "rendering" && $("evaluation-study").value === studyId) {
+    status.textContent = review.decks
+      ? `Rendering slides · ${review.rendered} of ${review.decks} decks ready`
+      : "Preparing the original and variant decks…";
+    await new Promise(resolve => setTimeout(resolve, 1200));
+    if ($("evaluation-study").value !== studyId) return;
+    review = await request(url);
+  }
+  if ($("evaluation-study").value !== studyId) return;
+  if (review.status !== "ready") {
+    invites.replaceChildren();
+    status.textContent = review.message || "Rendering was interrupted. Create the review again from its benchmark.";
+    return;
+  }
+  status.textContent = `${review.finished} of ${review.started} started reviews completed`;
+  const results = $("evaluation-quality-results");
+  if (!review.summary.length) {
+    results.replaceChildren(node("p", "Results appear as reviewers finish. Use Refresh to check for new responses.", "muted"));
+    return;
+  }
+  const download = node("a", "Download votes as CSV");
+  download.href = apiRoot + url + "/results.csv";
+  const metric = (row, key) => [row[key][row.first] || 0, row[key][row.second] || 0, row[key].Tie || 0].join(" / ");
+  const rows = review.summary.sort((a, b) => a.group.localeCompare(b.group)).map(row => [
+    row.group, names(methods, row.first), names(methods, row.second), row.votes,
+    ...["engagement", "clarity", "study_preference"].map(key => metric(row, key)),
+  ]);
+  results.replaceChildren(node("h3", "Preferences from completed reviews"), download,
+    node("p", "Counts show how many reviewers preferred the first deck, the second deck, or chose a tie.", "muted"),
+    table(["Comparison", "First deck", "Second deck", "Responses", "Engagement", "Clarity", "Study preference"], rows));
+}
+
 async function showStudy(studyId, methods) {
   const invites = $("evaluation-invites");
   const status = $("evaluation-study-status");
@@ -905,6 +1049,10 @@ async function showStudy(studyId, methods) {
   }
   status.textContent = "Loading review…";
   try {
+    if ($("evaluation-study").selectedOptions[0]?.dataset.kind === "pairs") {
+      await showPairStudy(studyId, methods, status, invites);
+      return;
+    }
     const study = await request("/reviews/" + studyId);
     if ($("evaluation-study").value !== studyId) return;
     const submitted = study.reviewers.filter(reviewer => reviewer.submitted).length;
@@ -948,9 +1096,14 @@ function initializeReviewSetup(state, methods) {
   const refresh = async selected => {
     const response = await request("/reviews");
     options(studies, response.studies.map(study => [study.id, study.title]), "Choose a review");
+    for (const [index, study] of response.studies.entries()) studies.options[index + 1].dataset.kind = study.kind;
     studies.value = selected || studies.value || response.studies[0]?.id || "";
     if (response.studies.length) $("evaluation-reviews").prepend($("evaluation-study-panel"));
     await showStudy(studies.value, methods);
+  };
+  state.openPairStudy = async id => {
+    location.hash = "reviews";
+    await refresh(id);
   };
   addTopic(state);
   $("evaluation-add-topic").addEventListener("click", () => addTopic(state));
@@ -1251,7 +1404,10 @@ export async function startEvaluation(methods, token) {
   const state = {batches: []};
   const status = $("evaluation-load-status");
   const report = $("evaluation-report");
-  const compare = initializeComparison(methods);
+  const compare = initializeComparison(methods, async (batchId, body) => {
+    const study = await request(`/benchmarks/${batchId}/pair-review`, {method: "POST", body});
+    await state.openPairStudy(study.id);
+  });
   const nav = [...document.querySelectorAll(".evaluation-nav a")];
   const tab = () => {
     const view = ["#reviews", "#benchmarks"].includes(location.hash) ? location.hash : "#compare";
@@ -1282,7 +1438,7 @@ export async function startEvaluation(methods, token) {
     try {
       for (;;) {
         const job = await request("/benchmarks/" + id);
-        runStatus.textContent = job.message;
+        runStatus.textContent = jobMessage(job);
         progress.max = job.total || 1;
         progress.value = job.completed || 0;
         if (!["queued", "running"].includes(job.status)) {
@@ -1302,11 +1458,12 @@ export async function startEvaluation(methods, token) {
     const params = new URLSearchParams(location.search);
     await reload(params.get("batch"), params.get("run"));
     initializeBenchmarkForm(state, methods, config);
-    await initializeReviewSetup(state, methods);
+    const loadReviews = initializeReviewSetup(state, methods);
     report.addEventListener("change", () => compare(report.value));
     window.addEventListener("hashchange", tab);
     status.hidden = true;
     tab();
+    await loadReviews;
     const pending = state.batches.find(batch => ["queued", "running"].includes(batch.status));
     if (pending) state.watch(pending.id).catch(error => { $("evaluation-run-status").textContent = error.message; });
   } catch (error) { status.textContent = error.message; }

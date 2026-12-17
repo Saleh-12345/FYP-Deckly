@@ -85,7 +85,7 @@ def _terms(text):
     return set(WORDS.findall(text.casefold())) - QUESTION_WORDS
 
 
-def focus_questions(tree, units):
+def focus_questions(tree, units, *, keep_chapters=False):
     """Remove empty restatements and keep every placed source ID in the resulting tree."""
     source = {unit["id"]: unit for unit in units}
     root, setup = opening(units)
@@ -100,11 +100,12 @@ def focus_questions(tree, units):
             if setup:
                 tree["setup"] = setup
 
-    def visit(node, is_root=False):
+    def visit(node, depth=0):
+        is_root = depth == 0
         ids = list(node["ids"])
         children = []
         for child in node["children"]:
-            child, child_ids = visit(child)
+            child, child_ids = visit(child, depth + 1)
             ids.extend(child_ids)
             children.append(child)
         node["children"] = children
@@ -112,7 +113,7 @@ def focus_questions(tree, units):
             excerpts = [source[uid] for uid in ids if uid in source]
             node["question"] = question_for(excerpts[0].get("title", "") if excerpts else "",
                                             " ".join(unit["text"] for unit in excerpts).casefold())
-        if not is_root and not node["ids"] and len(children) == 1:
+        if not is_root and not (keep_chapters and depth == 1) and not node["ids"] and len(children) == 1:
             return children[0], ids
         if is_root and not node["ids"] and len(children) == 1:
             parent_terms = _terms(node["question"])
@@ -122,4 +123,4 @@ def focus_questions(tree, units):
                 node["children"] = children[0]["children"]
         return node, ids
 
-    return visit(tree, is_root=True)[0]
+    return visit(tree)[0]

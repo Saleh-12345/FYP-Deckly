@@ -1,11 +1,14 @@
+import json
+import re
 import unittest
 from unittest.mock import patch
 
 import httpx
 
 from app import llm
-from app.metrics import measure, summarize
+from app.metrics import measure, summarize, with_latency_breakdown
 from app.pipeline import hybrid
+from app.pipeline.chaptered import _parallel_retry_time
 from app.pipeline.check_ids import ensure_all_placed
 from app.pipeline.curiosity import focus_questions
 from app.pipeline.run_deck import run_extracted
@@ -32,6 +35,51 @@ class PipelineBenchmarkTests(unittest.TestCase):
         self.assertEqual(quality["formulas_preserved"], 1)
         self.assertEqual(result["meta"]["metrics"]["request_count"], 0)
         self.assertEqual(result["meta"]["metrics"]["planner"], "local")
+
+    def test_chaptered_pipeline_keeps_chapters_and_pin_across_workers(self):
+        units = [{"id": f"S{slide}.1", "slide": slide,
+                  "title": "Chapter 2 Allocating memory" if slide == 7 else
+                           "Stack frames" if slide < 7 else "Heap allocation",
+                  "text": "Stack frames retain local values." if slide < 7 else "Heap allocation reserves memory."}
+                 for slide in range(1, 13)]
+        pin = llm.PinnedModel("gemini", "expected-model")
+        source = (units, [], [], None)
+
+        def answer(prompt, lane, stats, validate):
+            self.assertEqual(llm.PINNED.get(), pin)
+            if "Chapters:\n" in prompt:
+                chapters = json.loads(prompt.split("Chapters:\n", 1)[1])
+                self.assertEqual([chapter["slides"] for chapter in chapters], [[1, 6], [7, 12]])
+                response = {"question": "Where does a program keep its data?",
+                            "chapters": [{"id": "C1", "question": "When is a stack frame needed?"},
+                                         {"id": "C2", "question": "When should a program use the heap?"}]}
+            else:
+                groups = re.findall(r"^(G\d+) \(slides ", prompt, re.M)
+                response = {"question": "Which values need to survive?",
+                            "children": [{"question": "When can these values be released?",
+                                          "groups": [{"id": uid, "question": "What changes as values are stored?"}
+                                                     for uid in groups]}]}
+            self.assertTrue(validate(response))
+            return response
+
+        with llm.use_pinned_model(pin), patch.dict(llm.os.environ, {"DECKLY_CHAPTER_WORKERS": "2"}), \
+                patch.object(llm, "ask_json", side_effect=answer) as calls:
+            result = run_extracted(source, "chaptered", {})
+        self.assertEqual(calls.call_count, 3)
+        metrics = result["meta"]["metrics"]
+        self.assertEqual((metrics["chapter_count"], metrics["chapter_workers"], metrics["chapter_fallback_count"]), (2, 2, 0))
+        self.assertEqual([child["question"] for child in result["pyramid"]["children"]],
+                         ["When is a stack frame needed?", "When should a program use the heap?"])
+        self.assertEqual(result["missing"], [])
+
+    def test_one_chapter_falls_back_without_a_synthesis_call(self):
+        with patch.object(llm, "ask_json", side_effect=llm.LLMError("provider unavailable")) as calls:
+            result = run_extracted(self.source, "chaptered", {})
+        self.assertEqual(calls.call_count, 1)
+        self.assertEqual(result["missing"], [])
+        metrics = result["meta"]["metrics"]
+        self.assertEqual(metrics["chapter_fallback_count"], 1)
+        self.assertEqual(metrics["chapter_fallback_reason"], "provider unavailable")
 
     def test_hybrid_preserves_groups_the_model_omits_and_ignores_duplicate_group_ids(self):
         groups = [[slide] for slide in hybrid._source_slides(self.source[0])]
@@ -128,6 +176,48 @@ class PipelineBenchmarkTests(unittest.TestCase):
                 with self.assertRaisesRegex(llm.LLMError, "lower max_tokens"):
                     llm.ask_text("Write a plan", stats={})
         sleep.assert_not_called()
+
+    def test_pinned_model_recovers_from_server_error_and_transport_timeout(self):
+        request = httpx.Request("POST", "https://example.com")
+        outage = httpx.Response(503, headers={"Retry-After": "3"}, request=request)
+        success = httpx.Response(200, request=request, json={
+            "model": "same-model", "choices": [{"message": {"content": "Recovered."}}],
+        })
+        progress = []
+        stats = {"on_provider_wait": lambda *args: progress.append(args)}
+        with patch.dict(llm.os.environ, {"GROQ_API_KEY": "test"}), \
+                patch.object(llm.httpx, "post", side_effect=[outage, httpx.ReadTimeout("timed out"), success]), \
+                patch.object(llm.random, "uniform", return_value=0), patch.object(llm.time, "sleep"):
+            with llm.use_pinned_model(llm.PinnedModel("groq", "same-model", retry_wait_limit=9)):
+                self.assertEqual(llm.ask_text("Write a plan", stats=stats), "Recovered.")
+        self.assertEqual(progress, [("groq", 3, "provider_http"), ("groq", None, "provider_http"),
+                                    ("groq", 4, "provider_transport"), ("groq", None, "provider_transport")])
+        self.assertEqual([row["model"] for row in stats["requests"]], ["same-model"] * 3)
+        self.assertEqual([row["status"] for row in stats["requests"]], ["failed", "failed", "success"])
+
+    def test_rate_limit_beyond_budget_and_auth_are_provider_outcomes(self):
+        request = httpx.Request("POST", "https://example.com")
+        for response in (httpx.Response(429, headers={"Retry-After": "30"}, request=request),
+                         httpx.Response(401, request=request)):
+            with self.subTest(status=response.status_code), patch.dict(llm.os.environ, {"GROQ_API_KEY": "test"}), \
+                    patch.object(llm.httpx, "post", return_value=response) as post, patch.object(llm.time, "sleep") as sleep:
+                with llm.use_pinned_model(llm.PinnedModel("groq", "same-model", retry_wait_limit=10)):
+                    with self.assertRaises(llm.ProviderUnavailable):
+                        llm.ask_text("Write a plan", stats={})
+                post.assert_called_once()
+                sleep.assert_not_called()
+        self.assertIsNone(with_latency_breakdown({"status": "provider_unavailable", "total_seconds": 10})["latency_seconds"])
+
+    def test_parallel_latency_excludes_only_time_all_chapters_are_blocked(self):
+        failed = {"status": "failed", "seconds": 4}
+        work, wall = _parallel_retry_time([
+            {"_window": (0, 10), "_timeline": [(1, 5, failed)]},
+            {"_window": (0, 10), "_timeline": [(3, 7, None)]},
+        ])
+        self.assertEqual((work, wall), (8, 2))
+        row = {"status": "success", "total_seconds": 10, "chapter_workers": 2, "requests": [failed],
+               "retry_wait_seconds": 4, "parallel_retry_work_seconds": work, "parallel_retry_wall_seconds": wall}
+        self.assertEqual(with_latency_breakdown(row)["latency_seconds"], 8)
 
     def test_bottleneck_distinguishes_rate_limit_wait_from_request_time(self):
         stats = {"stage_seconds": {"extraction": 0.5, "question_tree": 4.0}}

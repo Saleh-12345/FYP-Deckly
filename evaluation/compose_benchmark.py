@@ -4,20 +4,21 @@ import argparse
 import csv
 import json
 import time
-from io import BytesIO, StringIO
+from io import StringIO
 from pathlib import Path
 from uuid import uuid4
-
-from pptx import Presentation
-from pptx.enum.shapes import MSO_SHAPE_TYPE
 
 from app import llm
 from app.metrics import measure, summarize, with_latency_breakdown
 from app.pipeline.run_deck import make_slides
-from app.pptx_export import export_powerpoint, render_composition
-from app.slide_composition import METHODS, SOURCE_ID, compose
+from app.pipeline.slide_visuals import restore_visuals
+from app.pptx_export import render_composition
+from app.slide_composition import METHODS, compose
 from evaluation.pricing import deepseek_flash_estimate
 from evaluation.run_all import utc_now
+
+
+COMPOSITION_REVISION = 2
 
 
 def fixed_plan(result, snapshot=None):
@@ -29,28 +30,6 @@ def fixed_plan(result, snapshot=None):
         return result
     visuals = snapshot.get("visuals", [])
     return {**result, "slides": make_slides(result["pyramid"], units, visuals), "visuals": visuals}
-
-
-def _linear_quality(payload, result):
-    deck = Presentation(BytesIO(payload))
-    pictures = [shape for slide in deck.slides for shape in slide.shapes if shape.shape_type == MSO_SHAPE_TYPE.PICTURE]
-    source_ids = set(result.get("ids", []))
-    visible_ids = {
-        match[0] for slide in deck.slides for shape in slide.shapes
-        if shape.has_text_frame and shape.text.startswith("Source ·")
-        for match in SOURCE_ID.finditer(shape.text)
-    }
-    violations = sum(shape.left < 0 or shape.top < 0 or shape.left + shape.width > deck.slide_width
-                     or shape.top + shape.height > deck.slide_height for shape in pictures)
-    opening = bool(result.get("pyramid")) or any(card.get("kind") == "opening" for card in result.get("slides", []))
-    visible = len(visible_ids & source_ids)
-    # The baseline paginates raw text and renders pictures on separate slides.
-    return {
-        "slides": len(deck.slides), "layouts": 1 + bool(pictures) + opening, "source_units": len(source_ids),
-        "source_in_notes_or_on_slide": visible, "source_on_slide": visible,
-        "images": len(result.get("visuals") or []), "images_embedded": len(pictures),
-        "images_with_context": 0, "images_with_same_page_context": 0, "image_bounds_violations": violations,
-    }
 
 
 def composition_csv(rows):
@@ -73,25 +52,28 @@ def run_composition(result, target, pin=None, *, methods=tuple(METHODS), on_wait
     config = pin or llm.PinnedModel("", "")
     with llm.use_pinned_model(config):
         for method in methods:
-            stats = {"on_rate_limit_wait": on_wait}
+            stats = {"on_provider_wait": on_wait}
             started = time.perf_counter()
-            row = {"method": method, "label": METHODS[method], "started_at": utc_now()}
+            row = {"method": method, "label": METHODS[method], "started_at": utc_now(),
+                   "composition_revision": COMPOSITION_REVISION}
             try:
-                if method == "linear":
-                    with measure(stats, "render"):
-                        payload = export_powerpoint(result)
-                    quality = _linear_quality(payload, result)
-                    repairs = 0
-                else:
-                    scenes, repairs = compose(result, method, stats)
-                    with measure(stats, "render"):
-                        payload, quality = render_composition(result, scenes)
+                scenes, repairs = compose(result, method, stats)
+                with measure(stats, "render"):
+                    payload, quality = render_composition(result, scenes)
                 artifact = f"{method}.pptx"
                 temporary = target / f".{uuid4().hex}.pptx"
                 temporary.write_bytes(payload)
                 temporary.replace(target / artifact)
                 row.update(status="success", quality=quality, artifact=artifact, model_sections_repaired=(
-                    repairs if method in {"single", "hybrid"} else None))
+                    repairs if method in {"single", "hybrid", "teaching"} else None))
+                if method == "teaching":
+                    row["teaching_briefs_applied"] = stats["teaching_briefs_applied"]
+                    if repairs and not stats["teaching_briefs_applied"]:
+                        row["status"] = "fallback"
+                    if stats.get("teaching_brief_error"):
+                        row["error"] = stats["teaching_brief_error"]
+            except (llm.ProviderUnavailable, llm.ModelMismatch) as exc:
+                row.update(status="provider_unavailable", error=str(exc))
             except (llm.LLMError, KeyError, ValueError, OSError) as exc:
                 row.update(status="failed", error=str(exc))
             elapsed = sum(stats.get("stage_seconds", {}).values())
@@ -125,7 +107,10 @@ def main():
     pin = llm.PinnedModel(row["benchmark_provider"], row["benchmark_model"], row["benchmark_endpoint"],
                           max_output_tokens=row.get("max_output_tokens"), retry_wait_limit=args.retry_wait_limit)
     target = batch / "composition" / args.run_id
-    comparison = run_composition(fixed_plan(result, snapshot), target, pin, methods=args.methods)
+    result = fixed_plan(result, snapshot)
+    original = batch / f'original{Path(row["source_name"]).suffix.casefold()}'
+    result["visuals"] = restore_visuals(result.get("visuals") or [], original, row["slides"])
+    comparison = run_composition(result, target, pin, methods=args.methods)
     for item in comparison:
         print(f"{item['label']}: {item['status']} ({item['total_seconds']:.2f} s)")
         if item.get("error"):

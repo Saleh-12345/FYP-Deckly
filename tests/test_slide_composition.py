@@ -9,7 +9,7 @@ from pptx.enum.shapes import MSO_SHAPE_TYPE
 
 from app.pipeline.run_deck import make_slides
 from app.pptx_export import render_composition
-from app.slide_composition import compose, lesson_cards
+from app.slide_composition import METHODS, compose, lesson_cards
 
 
 def visual(uid, size):
@@ -38,7 +38,7 @@ class SlideCompositionTests(unittest.TestCase):
         scenes, _ = compose(result, "rules", {})
         pptx, quality = render_composition(result, scenes)
         receipts = quality["image_placements"]
-        self.assertEqual([image["placement"] for image in receipts], ["beside", "above"])
+        self.assertEqual([image["placement"] for image in receipts], ["beside", "full"])
         self.assertEqual([image["caption_source"] for image in receipts], ["S1.1", "S2.1"])
         self.assertEqual(quality["source_in_notes_or_on_slide"], 4)
         self.assertEqual(quality["image_bounds_violations"], 0)
@@ -78,7 +78,26 @@ class SlideCompositionTests(unittest.TestCase):
         self.assertEqual(len(Presentation(BytesIO(payload)).slides), len(scenes))
         self.assertEqual(quality["source_in_notes_or_on_slide"], len(ids))
 
-    def test_questions_frame_an_explanation_example_and_recap(self):
+    def test_source_pages_split_across_questions_still_share_one_slide(self):
+        units = [{"id": f"S{page}.{index}", "title": f"Topic {page}",
+                  "text": f"Page {page} contains detail {index}."}
+                 for page in range(1, 38) for index in range(1, 5)]
+        ids = [unit["id"] for unit in units]
+        pyramid = {"question": "How does the algorithm work?", "ids": [], "children": [
+            {"question": f"What happens in part {index + 1}?", "ids": ids[index::2], "children": []}
+            for index in range(2)
+        ]}
+        result = {"pyramid": pyramid, "ids": ids, "slides": make_slides(pyramid, units, [])}
+        with patch("app.slide_composition._model_teaching_briefs", return_value={}), patch(
+            "app.slide_composition._model_directions", side_effect=lambda sections, drafts, *_: (drafts, 0)
+        ):
+            for method in METHODS:
+                with self.subTest(method=method):
+                    scenes, _ = compose(result, method, {})
+                    self.assertEqual(len(scenes), 38)
+                    self.assertEqual({uid for scene in scenes for uid in scene.get("notes", {})}, set(ids))
+
+    def test_questions_frame_the_source_without_extra_teaching_pages(self):
         definition = "Let dij(k) be the best distance using only the first k intermediate vertices."
         recurrence = "dij(k) = min(dij(k−1), dik(k−1) + dkj(k−1))"
         code = "FLOYD(W)\n1   for k = 1 to n\n2       run an update\n3   return D"
@@ -99,14 +118,14 @@ class SlideCompositionTests(unittest.TestCase):
         self.assertEqual(cards[0]["title"], hook)
         self.assertEqual(sum(card.get("question") == transition for card in cards), 1)
         self.assertTrue(all(not card["title"].endswith("?") for card in cards[1:]))
-        self.assertEqual(cards[-1]["kind"], "recap")
-        self.assertEqual(cards[-1]["question"], hook)
+        self.assertEqual(len(cards), 4)
+        self.assertEqual(cards[-1]["kind"], "procedure")
         payload, quality = render_composition(result, scenes)
         text = "\n".join(shape.text for slide in Presentation(BytesIO(payload)).slides for shape in slide.shapes
                          if shape.has_text_frame)
-        for expected in (definition, recurrence, "2       run an update", "min(10, 7) = 7"):
+        for expected in (definition, recurrence, "2       run an update"):
             self.assertIn(expected, text)
-        self.assertEqual(quality["worked_examples"], 1)
+        self.assertEqual(quality["recap_slides"], 0)
         self.assertEqual(quality["fitted_overflow_boxes"], 0)
 
     def test_density_budget_preserves_full_source_and_keeps_code_readable(self):
@@ -123,11 +142,12 @@ class SlideCompositionTests(unittest.TestCase):
         scenes, _ = compose(result, "rules", {})
         cards = lesson_cards(scenes, include_notes=True)
         previews = [item for card in cards for item in card["content"]]
-        self.assertIn("Source excerpt", [item.get("label") for item in previews])
-        self.assertEqual(
-            [line for item in previews if item.get("format") == "code" for line in item["text"].splitlines()],
-            code_lines,
-        )
+        self.assertTrue(any(item["text"].endswith("…") for item in previews))
+        displayed_code = [line for item in previews if item.get("format") == "code" for line in item["text"].splitlines()]
+        self.assertEqual(displayed_code, code_lines[:len(displayed_code)])
+        self.assertGreater(len(displayed_code), 0)
+        self.assertLessEqual(len(displayed_code), 6)
+        self.assertEqual(len(cards), 3)
         self.assertIn(long_claim, [note["text"] for card in cards for note in card.get("notes", [])])
         payload, quality = render_composition(result, scenes)
         self.assertEqual(quality["prose_over_budget"], 0)
@@ -136,3 +156,38 @@ class SlideCompositionTests(unittest.TestCase):
         deck = Presentation(BytesIO(payload))
         notes = "\n".join(slide.notes_slide.notes_text_frame.text for slide in deck.slides)
         self.assertIn(code, notes)
+
+    def test_teaching_brief_changes_visible_content_without_dropping_technical_evidence(self):
+        units = [
+            {"id": "S1.1", "title": "Comparing routes", "text": "The shorter route determines the distance."},
+            {"id": "S1.2", "title": "Comparing routes", "text": "The direct route costs ten."},
+            {"id": "S1.3", "title": "Comparing routes", "text": "The route via k costs seven."},
+            {"id": "S1.4", "title": "Comparing routes", "text": "d(i, j) = min(a, b)"},
+            {"id": "S1.5", "title": "Comparing routes", "text": "The worked calculation uses hypothetical distances."},
+            {"id": "S1.6", "title": "Comparing routes", "text": "The graph may contain other vertices."},
+        ]
+        ids = [unit["id"] for unit in units]
+        pyramid = {"question": "Can a detour help?", "ids": ids, "children": []}
+        result = {"pyramid": pyramid, "ids": ids, "slides": make_slides(pyramid, units, [])}
+        brief = {"briefs": [{"section": "B2", "mode": "comparison",
+                             "takeaway": "B2F1", "evidence": ["B2F2", "B2F3"]}]}
+        with patch("app.slide_composition.llm.ask_json", return_value=brief):
+            stats = {}
+            scenes, repairs = compose(result, "teaching", stats)
+        self.assertEqual(repairs, 0)
+        self.assertEqual(stats["teaching_briefs_applied"], 1)
+        focal = next(scene for scene in scenes if scene.get("teaching_mode") == "comparison")
+        self.assertTrue(focal["comparison"])
+        self.assertEqual([fact.source for fact in focal["facts"]], ["S1.2", "S1.3", "S1.1", "S1.4"])
+        original = next(unit["text"] for unit in units if unit["id"] == "S1.4")
+        self.assertTrue(any(fact.text == original for scene in scenes for fact in scene.get("facts", [])))
+        payload, quality = render_composition(result, scenes)
+        self.assertEqual(quality["source_in_notes_or_on_slide"], len(ids))
+        self.assertEqual(quality["fitted_overflow_boxes"], 0)
+        notes = "\n".join(slide.notes_slide.notes_text_frame.text for slide in Presentation(BytesIO(payload)).slides)
+        self.assertIn("The graph may contain other vertices.", notes)
+        brief["briefs"][0]["evidence"][0] = "B3F1"
+        with patch("app.slide_composition.llm.ask_json", return_value=brief):
+            repaired, repairs = compose(result, "teaching", {})
+        self.assertEqual(repairs, 1)
+        self.assertFalse(any(scene.get("teaching_mode") for scene in repaired))

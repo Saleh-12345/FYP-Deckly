@@ -11,6 +11,8 @@ from pathlib import Path
 from pptx import Presentation
 from pptx.enum.shapes import MSO_SHAPE_TYPE
 
+from app.pipeline.slide_visuals import browser_visuals, compatibility_visuals
+
 MATH = re.compile(r"[=∑∫√≤≥≠±×÷∂∇]")
 SUPPORTED_EXTENSIONS = frozenset({".ppt", ".pptx", ".pdf", ".docx"})
 
@@ -97,11 +99,13 @@ def _extract_pptx(path, with_visuals=False, slide_range=None):
                 units.append({"id": f"S{n}.{k}", "slide": n, "text": "\n".join(lines)})
         if k == 0:  # never drop a slide silently
             units.append({"id": f"S{n}.1", "slide": n, "text": "[No readable text on this slide: image or diagram only.]"})
+        if with_visuals:
+            visuals.extend(compatibility_visuals(slide, n))
         for unit in units[start:]:
             unit["title"] = title
     result = (units, list(dict.fromkeys(terms)))
     if with_visuals:
-        return (*result, visuals, ocr_error)
+        return (*result, browser_visuals(visuals), ocr_error)
     return result
 
 

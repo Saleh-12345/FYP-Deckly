@@ -58,6 +58,7 @@
         <label><input type="radio" name="approach" value="hybrid"> Title Hybrid <small>title and term grouping</small></label>
         <label><input type="radio" name="approach" value="embedding"> Embedding Hybrid <small>semantic grouping</small></label>
         <label><input type="radio" name="approach" value="retrieval"> Retrieval Hybrid <small>semantic grouping with source evidence</small></label>
+        <label><input type="radio" name="approach" value="chaptered"> Chaptered Hybrid <small>chapter trees with a shared opening</small></label>
         <label><input type="radio" name="approach" value="local"> Local-only <small>zero model calls</small></label>
       </fieldset>
     </section>
@@ -83,6 +84,7 @@
     <section id="evaluation-comparison" class="evaluation-panel" aria-label="Plan comparison" hidden>
       <label for="evaluation-report">Saved benchmark</label>
       <select id="evaluation-report"></select>
+      <div id="evaluation-pair-action" hidden></div>
       <p id="evaluation-report-status" role="status"></p>
       <div id="comparison-views" class="comparison-controls" hidden>
         <div class="comparison-switch" role="group" aria-label="Comparison view">
@@ -141,7 +143,8 @@
             </label>
             <div class="evaluation-grid">
               <label>First page/slide<input type="number" name="first_slide" min="1" value="1" required></label>
-              <label>Last page/slide<input type="number" name="last_slide" min="1" value="10" required></label>
+              <label>Last page/slide<input type="number" name="last_slide" min="1" value="1" required></label>
+              <span id="evaluation-slide-count" class="muted" role="status" aria-live="polite"></span>
             </div>
           </fieldset>
           <fieldset id="evaluation-methods">
@@ -172,8 +175,9 @@
       </section>
     </div>
     <div id="evaluation-reviews" hidden>
-      <section class="panel evaluation-panel">
-        <h2>Create a blind review</h2>
+      <p><a href="#compare">Choose a benchmark to create a blind slide review</a></p>
+      <details class="panel evaluation-panel">
+        <summary>Create a checklist review</summary>
         <form id="evaluation-review-form" class="evaluation-form">
           <div class="evaluation-grid">
             <label>Study title<input name="title" placeholder="Shortest-path lecture plans" maxlength="100" required></label>
@@ -187,7 +191,7 @@
           </div>
           <p id="evaluation-review-status" role="status"></p>
         </form>
-      </section>
+      </details>
       <section class="evaluation-panel" id="evaluation-study-panel">
         <h2>Review progress</h2>
         <div class="evaluation-actions">
@@ -199,6 +203,28 @@
         <div id="evaluation-quality-results"></div>
       </section>
     </div>
+  </main>
+  <main class="wrap evaluation" id="pair-reviewer" hidden>
+    <p id="pair-status" role="status"></p>
+    <button type="button" id="pair-start" class="evaluation-primary" hidden>Start review</button>
+    <section id="pair-work" class="evaluation-panel" aria-label="Slide comparison" hidden>
+      <div id="pair-mobile" class="comparison-switch comparison-mobile" role="group" aria-label="Visible deck"></div>
+      <div id="pair-panes" class="pair-panes" data-side="0"></div>
+      <form id="pair-vote" class="pair-vote">
+        <div id="pair-questions"></div>
+        <details>
+          <summary>Add a comment (optional)</summary>
+          <label>What made one easier or harder to study?<textarea name="comment" maxlength="750" rows="2"></textarea></label>
+        </details>
+        <div class="evaluation-actions">
+          <button class="evaluation-primary" id="pair-next" type="submit">Save and continue</button>
+          <span id="pair-save-status" role="status"></span>
+        </div>
+      </form>
+    </section>
+    <dialog id="pair-zoom">
+      <form method="dialog"><button type="submit" autofocus>Close enlarged slide</button></form>
+    </dialog>
   </main>
   <main class="wrap evaluation" id="evaluation-reviewer" hidden>
     <p id="reviewer-status" role="status">Opening review…</p>

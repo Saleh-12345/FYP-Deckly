@@ -36,7 +36,7 @@ const page = document.body.dataset.page;
 const $ = (id) => document.getElementById(id);
 const METHODS = {
   single: "Single prompt", stepwise: "Stepwise", hybrid: "Title Hybrid",
-  embedding: "Embedding Hybrid", retrieval: "Retrieval Hybrid", local: "Local-only",
+  embedding: "Embedding Hybrid", retrieval: "Retrieval Hybrid", chaptered: "Chaptered Hybrid", local: "Local-only",
 };
 const SUPPORTED_EXTENSIONS = [".ppt", ".pptx", ".pdf", ".docx"];
 
@@ -64,7 +64,7 @@ function saveResult(data, savedId) {
     slides: data.lesson_slides || data.slides || [],
     visuals: data.visuals || [],
     pyramid: data.pyramid,
-    lessonRevision: 2,
+    lessonRevision: 3,
   };
   try {
     sessionStorage.setItem("cne:result", JSON.stringify(result));
@@ -168,7 +168,7 @@ function initHistoryPicker() {
 
 function initHome() {
   const form = $("form"), fileInput = $("file"), drop = $("drop"), runBtn = $("run"), statusEl = $("status");
-  let timer = null;
+  const pendingKey = "cne:pending-deck";
   initHistoryPicker();
   const method = getMethod();
   document.querySelectorAll('#home-methods input[name="approach"]').forEach((radio) => {
@@ -180,6 +180,53 @@ function initHome() {
     statusEl.textContent = text;
     statusEl.classList.toggle("error", isError);
   };
+
+  function openResult(duplicate, runId) {
+    const url = new URL("result.html", location.href);
+    url.searchParams.set("uploaded", "success");
+    if (duplicate) url.searchParams.set("duplicate", "1");
+    if (runId) url.searchParams.set("run", runId);
+    location.assign(url.href);
+  }
+
+  async function watchDeck(pending) {
+    let last;
+    let disconnected = false;
+    const tick = () => {
+      const elapsed = Math.round((Date.now() - pending.started) / 1000);
+      const retry = last?.retry_at ? Math.max(0, Math.ceil(last.retry_at - Date.now() / 1000)) : null;
+      const message = disconnected ? "Reconnecting. The deck may still be processing…" : last?.message || "Processing slides…";
+      setStatus(message + (retry > 0 && !disconnected ? ` Retrying in ${retry}s.` : "") + ` · ${elapsed}s elapsed`);
+    };
+    runBtn.disabled = true;
+    tick();
+    const timer = setInterval(tick, 1000);
+    try {
+      for (;;) {
+        let response;
+        try {
+          response = await fetch(`api/deck-jobs/${pending.id}`, {cache: "no-store"});
+        } catch {
+          disconnected = true;
+        }
+        if (response?.status === 401) return location.replace(loginUrl());
+        if (response && response.status < 500) {
+          disconnected = false;
+          last = await response.json().catch(() => ({}));
+          if (!response.ok || !["queued", "running"].includes(last.status)) {
+            try { sessionStorage.removeItem(pendingKey); } catch {}
+            if (last.status === "finished") return openResult(pending.duplicate, pending.id);
+            throw new Error(last.message || last.detail || "Could not find this deck job.");
+          }
+        }
+        tick();
+        await new Promise(resolve => setTimeout(resolve, 1200));
+      }
+    } finally {
+      clearInterval(timer);
+      runBtn.disabled = false;
+    }
+  }
 
   function showFile(file) {
     $("drop-title").textContent = file ? file.name : "Upload a file";
@@ -212,10 +259,7 @@ function initHome() {
     body.append("file", file);
     body.append("approach", getMethod());
     runBtn.disabled = true;
-    const t0 = Date.now();
-    const tick = () => setStatus("Processing… " + Math.round((Date.now() - t0) / 1000) + "s.");
-    tick();
-    timer = setInterval(tick, 1000);
+    setStatus("Uploading deck…");
     try {
       const digest = await crypto.subtle.digest("SHA-256", await file.arrayBuffer());
       const sha256 = [...new Uint8Array(digest)].map(byte => byte.toString(16).padStart(2, "0")).join("");
@@ -228,19 +272,22 @@ function initHome() {
       const duplicateResult = await check.json().catch(() => ({}));
       if (!check.ok) throw new Error(duplicateResult.detail || "Could not check whether this deck was uploaded before.");
       const duplicate = duplicateResult.duplicate === true;
-      const res = await fetch("api/run", { method: "POST", body });
+      let res = await fetch("api/deck-jobs", {method: "POST", body});
+      if ([404, 405].includes(res.status)) res = await fetch("api/run", {method: "POST", body});
       if (res.status === 401) return location.replace(loginUrl());
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.detail || "The server returned an error (" + res.status + ").");
-      saveResult(data);
-      const resultUrl = new URL("result.html", location.href);
-      resultUrl.searchParams.set("uploaded", "success");
-      if (duplicate) resultUrl.searchParams.set("duplicate", "1");
-      window.location.assign(resultUrl.href);
+      if (res.status === 202) {
+        const pending = {id: data.id, duplicate, started: Date.now()};
+        try { sessionStorage.setItem(pendingKey, JSON.stringify(pending)); } catch {}
+        await watchDeck(pending);
+      } else {
+        saveResult(data);
+        openResult(duplicate);
+      }
     } catch (err) {
       setStatus(err.message || "Could not reach the server. Is it running?", true);
     } finally {
-      clearInterval(timer);
       runBtn.disabled = false;
     }
   });
@@ -248,7 +295,11 @@ function initHome() {
   if (demo) {
     sessionStorage.setItem("cne:result", JSON.stringify({ slides: DEMO.slides, visuals: DEMO.visuals || [] }));
     window.location.replace("result.html?demo");
+    return;
   }
+  let pending;
+  try { pending = JSON.parse(sessionStorage.getItem(pendingKey)); } catch {}
+  if (pending?.id) watchDeck(pending).catch(error => setStatus(error.message, true));
 }
 
 function fileExtension(name) {
@@ -267,8 +318,9 @@ async function initResult() {
   }
   let data;
   try {
-    data = demo ? DEMO : JSON.parse(sessionStorage.getItem("cne:result") || "null");
-    if (!demo && data?.runId && (!data.slides || data.lessonRevision !== 2)) {
+    const idFromJob = resultParams.get("run");
+    data = demo ? DEMO : idFromJob ? {runId: idFromJob} : JSON.parse(sessionStorage.getItem("cne:result") || "null");
+    if (!demo && data?.runId && (!data.slides || data.lessonRevision !== 3)) {
       const id = data.runId;
       const response = await fetch(`api/history/${encodeURIComponent(id)}`);
       if (response.ok) {
@@ -301,9 +353,9 @@ async function initResult() {
   function renderSlide() {
     const slide = slides[currentSlide];
     const opening = slide.kind === "opening";
-    $("slide-topic").textContent = opening ? "" : slide.topic || "Lecture topic";
+    $("slide-topic").textContent = opening ? "" : slide.topic || "";
     $("slide-subtopic").textContent = opening ? "" : slide.subtopic || "";
-    $("slide-topic").hidden = opening;
+    $("slide-topic").hidden = opening || !slide.topic;
     $("slide-subtopic").hidden = opening || !slide.subtopic;
     $("slide-title").textContent = slide.title || "Key idea";
     $("slide-setup").textContent = slide.setup || slide.question || (opening ? "Take a moment to consider your answer before continuing." : "");
@@ -332,8 +384,6 @@ async function initResult() {
         img.alt = "Lecture diagram or image";
         block.append(img);
       });
-      const sourceIds = item.source_ids || (item.source_id ? [item.source_id] : []);
-      if (sourceIds.length) block.append(el("small", "slide-source", `Source · ${sourceIds.join(", ")}`));
       body.append(block);
     });
     if (slide.notes?.length) {
@@ -558,15 +608,18 @@ async function initLogin() {
 
 const evaluationMode = page === "engineering" && new URLSearchParams(location.search).has("evaluation");
 const reviewerToken = page === "engineering" ? new URLSearchParams(location.hash.slice(1)).get("review") : null;
+const pairInvite = page === "engineering" ? new URLSearchParams(location.hash.slice(1)).get("pairs") : null;
 const openEvaluation = () => import("./evaluation.js").then(module => module.startEvaluation(METHODS, reviewerToken));
 
 if (page === "engineering") {
   window.addEventListener("hashchange", () => {
-    if (new URLSearchParams(location.hash.slice(1)).get("review") !== reviewerToken) location.reload();
+    const fragment = new URLSearchParams(location.hash.slice(1));
+    if (fragment.get("review") !== reviewerToken || fragment.get("pairs") !== pairInvite) location.reload();
   });
 }
 
 if (page === "login") initLogin();
+else if (pairInvite) import("./pair_review.js").then(module => module.startPairReviewer(pairInvite));
 else if (reviewerToken) openEvaluation();
 else requireLogin().then((ok) => {
   if (!ok) return;

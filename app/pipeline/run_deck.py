@@ -4,7 +4,7 @@ from pathlib import Path
 
 from app import llm
 from app.metrics import measure, summarize
-from app.pipeline import hybrid, single_prompt, stepwise
+from app.pipeline import chaptered, hybrid, single_prompt, stepwise
 from app.pipeline.check_details import find_missed
 from app.pipeline.check_ids import ensure_all_placed
 from app.pipeline.curiosity import focus_questions
@@ -20,6 +20,7 @@ APPROACHES = {
     "hybrid": hybrid.build_pyramid,
     "embedding": hybrid.build_embedding_pyramid,
     "retrieval": hybrid.build_retrieval_pyramid,
+    "chaptered": chaptered.build_pyramid,
     "local": hybrid.build_local_pyramid,
 }
 BASELINES = {"single": "single.txt", "stepwise": "split.txt"}
@@ -92,7 +93,7 @@ def run_extracted(source, approach, stats, *, planner=None, started=None):
         }
     with measure(stats, "coverage_validation"):
         pyramid, missing = ensure_all_placed(pyramid, units, stats, tries=0 if approach == "local" else 3)
-        pyramid = focus_questions(pyramid, units)
+        pyramid = focus_questions(pyramid, units, keep_chapters=stats.get("chapter_count", 0) > 1)
     with measure(stats, "slide_cards_and_fidelity_checks"):
         slides = make_slides(pyramid, units, visuals)
         lesson, _ = compose({"pyramid": pyramid, "slides": slides, "visuals": visuals}, "rules", {})

@@ -6,6 +6,7 @@ import os
 import random
 import re
 import time
+from collections import deque
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
@@ -56,11 +57,15 @@ LANES = {"deck": ["openrouter", "gemini", "groq", "mistral", "opencode"],
 ACTIVE_STATS = ContextVar("llm_stats", default=None)
 PINNED = ContextVar("llm_endpoint", default=None)
 TRIES = 2  # attempts per provider before moving to the next one
-DEFAULT_RATE_LIMIT_WAIT_SECONDS = 900
+DEFAULT_RATE_LIMIT_WAIT_SECONDS = 120
 
 
 class LLMError(Exception):
     pass
+
+
+class ProviderUnavailable(LLMError):
+    """The configured service could not execute the model request."""
 
 
 class PromptTooLarge(LLMError):
@@ -148,7 +153,7 @@ def _send(name, text, as_json, record):
     model = _requested_model(name)
     timeout = pinned.timeout if pinned else 180
     if name == "openrouter" and not pinned and not (model.endswith(":free") or model == "openrouter/free"):
-        raise LLMError("OPENROUTER_MODEL must select a free model.")
+        raise ProviderUnavailable("OPENROUTER_MODEL must select a free model.")
     if name == "gemini":
         cfg = {"temperature": 0, "maxOutputTokens": (pinned.max_output_tokens if pinned else None) or 32000}
         if as_json:
@@ -256,9 +261,12 @@ def _call(name, text, as_json):
             record["error"] = str(exc)
         raise
     finally:
-        record["seconds"] = round(time.perf_counter() - started, 4)
+        ended = time.perf_counter()
+        record["seconds"] = round(ended - started, 4)
         if stats is not None:
             stats.setdefault("requests", []).append(record)
+            if "_timeline" in stats:
+                stats["_timeline"].append((started, ended, record))
 
 
 def _retry_after(response, error):
@@ -281,105 +289,144 @@ def _retry_after(response, error):
     return None
 
 
-def _wait_before_retry(delay, reason, provider=None):
+def provider_progress(provider, delay, reason):
+    if delay is None:
+        return {"message": f"Retrying {provider.title()}…", "retry_at": None}
+    issue = {"rate_limit": "rate limit", "response_error": "unreadable response"}.get(reason, "temporarily unavailable")
+    return {"message": f"Waiting for {provider.title()} ({issue}).", "retry_at": time.time() + delay}
+
+
+def _wait_before_retry(delay, reason, provider):
     stats = ACTIVE_STATS.get()
-    notify = (stats or {}).get("on_rate_limit_wait") if reason == "rate_limit" else None
+    callbacks = stats or {}
+    notify = callbacks.get("on_provider_wait")
+    on_rate_limit = callbacks.get("on_rate_limit_wait") if reason == "rate_limit" else None
     if notify:
-        notify(provider, delay)
+        notify(provider, delay, reason)
+    if on_rate_limit:
+        on_rate_limit(provider, delay)
     started = time.perf_counter()
     time.sleep(delay)
+    ended = time.perf_counter()
+    elapsed = ended - started
     if stats is not None:
         stats.setdefault("retry_waits", []).append({
-            "seconds": time.perf_counter() - started,
+            "seconds": elapsed,
+            "requested_seconds": delay,
             "reason": reason,
             "stage": stats.get("_stage", {}).get("name"),
         })
+        if "_timeline" in stats:
+            stats["_timeline"].append((started, ended, None))
     if notify:
-        notify(provider, None)
+        notify(provider, None, reason)
+    if on_rate_limit:
+        on_rate_limit(provider, None)
+    return max(elapsed, delay)
+
+
+PROVIDER_RETRY_REASONS = {"rate_limit", "provider_http", "provider_transport"}
+MAX_PROVIDER_RETRIES = 40
+
+
+def _http_error(response):
+    try:
+        payload = response.json()
+        error = payload.get("error") if isinstance(payload, dict) else None
+        if isinstance(error, dict):
+            return str(error.get("message") or error.get("error") or ""), error
+    except ValueError:
+        pass
+    return response.text.strip(), {}
 
 
 def _try_providers(text, lane, as_json, skip=()):
-    errors, have_key = [], False
+    errors, provider_errors = [], []
     too_large = False
     pinned = PINNED.get()
     stats = ACTIVE_STATS.get() or {}
     budget = pinned.retry_wait_limit if pinned else rate_limit_wait_budget()
-    remaining_wait = budget - sum(wait["seconds"] for wait in stats.get("retry_waits", [])
-                                  if wait["reason"] == "rate_limit")
-    for name in [pinned.provider] if pinned else LANES[lane]:
-        if not os.getenv(PROVIDERS[name]["key"], ""):
-            continue
-        have_key = True
-        if name in skip:
-            continue
-        attempts = 0
-        backoff = 2
-        while attempts < TRIES:
-            try:
-                out, tokens = _call(name, text, as_json)
-                if not out.strip():
-                    attempts += 1
-                    _note(ACTIVE_STATS.get(), name, tokens)
-                    errors.append(f"{name}: model returned no answer text")
-                    continue
-                return out, tokens, name
-            except httpx.HTTPStatusError as e:
-                code = e.response.status_code
-                detail = ""
-                error = {}
-                try:
-                    payload = e.response.json()
-                    if isinstance(payload, dict) and isinstance(payload.get("error"), dict):
-                        error = payload["error"]
-                    detail = str(error.get("message", ""))
-                    if not detail:
-                        detail = str(error.get("error", ""))
-                except (ValueError, AttributeError):
-                    detail = e.response.text.strip()
-                provider_error = f"{name}: HTTP {code}" + (f" - {detail[:500]}" if detail else "")
-                if code == 413:
-                    too_large = True
-                if code == 429:
-                    if "request too large" in detail.lower() or error.get("code") == "insufficient_quota":
-                        errors.append(provider_error)
-                        break
-                    delay = _retry_after(e.response, error)
-                    if delay is None:
-                        delay = backoff + random.uniform(0, 1)
-                        backoff = min(backoff * 2, 60)
-                    delay = max(1.0, delay)
-                    if delay > remaining_wait:
-                        errors.append(f"{provider_error} (retry in {delay:g}s exceeds remaining wait budget).")
-                        break
-                    remaining_wait -= delay
-                    _wait_before_retry(delay, "rate_limit", name)
-                    continue
-                attempts += 1
-                errors.append(provider_error)
-                if code in (500, 502, 503, 504) and attempts < TRIES:
-                    _wait_before_retry(5, "http_error")
-                    continue
-                break
-            except TruncatedOutput as e:
-                errors.append(f"{name}: {e}")
-                break
-            except (httpx.TransportError, KeyError, IndexError, TypeError, ValueError) as e:
-                attempts += 1
-                detail = str(e) if isinstance(e, httpx.TransportError) else type(e).__name__
-                errors.append(f"{name}: {type(e).__name__} - {detail}")
-                if attempts < TRIES:
-                    _wait_before_retry(2, "transport_or_response_error")
-                    continue
-                break
-    if not have_key:
+    budget = min(budget, stats.get("rate_limit_wait_budget", budget))
+    remaining_wait = budget - sum(max(wait["seconds"], wait.get("requested_seconds", 0))
+                                  for wait in stats.get("retry_waits", [])
+                                  if wait["reason"] in PROVIDER_RETRY_REASONS)
+    configured = [name for name in ([pinned.provider] if pinned else LANES[lane])
+                  if os.getenv(PROVIDERS[name]["key"], "")]
+    if not configured:
         keys = ", ".join(p["key"] for p in PROVIDERS.values())
-        raise LLMError(
-            "No API keys found. Open the project's .env file and set one of "
-            f"{keys} (without the placeholder text), then restart the app. "
-            "An existing empty .env file is not overwritten from .env.example."
-        )
-    error_type = PromptTooLarge if too_large else LLMError
-    raise error_type("Model request failed: " + "; ".join(errors or ["no provider left to try"]))
+        raise ProviderUnavailable("No API keys found. Set a provider key in .env (" + keys + ") and restart the app.")
+
+    available = [name for name in configured if name not in skip]
+    # Give the existing fallback providers a chance before waiting on a transient outage.
+    fast_pass = len(available) > 1
+    queue = deque((name, not fast_pass) for name in available)
+    while queue:
+        provider, allow_wait = queue.popleft()
+        attempts = retries = 0
+        while attempts < TRIES:
+            delay = None
+            try:
+                out, tokens = _call(provider, text, as_json)
+                if out.strip():
+                    return out, tokens, provider
+                attempts += 1
+                _note(ACTIVE_STATS.get(), provider, tokens)
+                errors.append(f"{provider}: model returned no answer text")
+                continue
+            except httpx.HTTPStatusError as exc:
+                status = exc.response.status_code
+                detail, error = _http_error(exc.response)
+                message = f"{provider}: HTTP {status}" + (f" - {detail[:500]}" if detail else "")
+                oversized = status == 413 or (status == 429 and "request too large" in detail.lower())
+                too_large |= oversized
+                if oversized:
+                    errors.append(message)
+                    break
+                if status in {401, 402, 403, 404} or (
+                    status == 429 and (error.get("code") == "insufficient_quota" or
+                                       error.get("type") == "insufficient_quota")
+                ):
+                    provider_errors.append(message)
+                    break
+                if status not in {408, 429} and not 500 <= status <= 599:
+                    errors.append(message)
+                    break
+                reason = "rate_limit" if status == 429 else "provider_http"
+                delay = _retry_after(exc.response, error)
+            except httpx.TransportError as exc:
+                reason = "provider_transport"
+                message = f"{provider}: {type(exc).__name__} - {exc}"
+            except ProviderUnavailable as exc:
+                provider_errors.append(f"{provider}: {exc}")
+                break
+            except TruncatedOutput as exc:
+                errors.append(f"{provider}: {exc}")
+                break
+            except (KeyError, IndexError, TypeError, ValueError) as exc:
+                attempts += 1
+                errors.append(f"{provider}: unreadable response ({type(exc).__name__})")
+                if attempts < TRIES:
+                    _wait_before_retry(2, "response_error", provider)
+                continue
+
+            if not allow_wait:
+                queue.append((provider, True))
+                break
+            if delay is None:
+                delay = min(2 * 2 ** retries, 60) + random.uniform(0, 1)
+            delay = max(1.0, delay)
+            if delay > remaining_wait or retries >= MAX_PROVIDER_RETRIES:
+                provider_errors.append(f"{message} (next retry in {math.ceil(delay)}s exceeds the retry allowance).")
+                break
+            remaining_wait -= _wait_before_retry(delay, reason, provider)
+            retries += 1
+
+    if provider_errors and (pinned and not too_large or not errors):
+        raise ProviderUnavailable("Model provider unavailable. " + "; ".join(provider_errors))
+    if errors:
+        error_type = PromptTooLarge if too_large else LLMError
+        raise error_type("Model request did not produce usable output: " + "; ".join(errors + provider_errors))
+    raise LLMError("No model provider left to try.")
 
 
 def _note(stats, name, tokens):

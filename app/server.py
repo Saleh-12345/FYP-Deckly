@@ -2,21 +2,22 @@
 import hashlib
 import json
 import re
-import uuid
 import time
+import uuid
 from datetime import datetime, timezone
 from pathlib import Path
+from threading import Lock
 from typing import Optional
 
-from fastapi import Cookie, Depends, FastAPI, File, Form, HTTPException, Request, Response, UploadFile
+from fastapi import BackgroundTasks, Cookie, Depends, FastAPI, File, Form, HTTPException, Request, Response, UploadFile
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from app import accounts
-from app.local_guest import local_guest
-from app.evaluation_api import build_router, read_json, restore_saved_slides
-from app.metrics import save_metrics, summarize, with_latency_breakdown
+from app import accounts, llm
+from app.evaluation_api import benchmark_outputs, build_router, read_json, restore_saved_slides, write_json
+from app.local_guest import GUEST_EMAIL, is_direct_local, local_guest
 from app.llm import LLMError, providers_status
+from app.metrics import save_metrics, summarize, with_latency_breakdown
 from app.pipeline.extract import SUPPORTED_EXTENSIONS
 from app.pipeline.run_deck import NotBuilt, run_deck, study_slides
 from app.pptx_export import powerpoint_download
@@ -26,6 +27,8 @@ ROOT = Path(__file__).resolve().parent.parent
 UPLOADS = ROOT / "data" / "uploads"
 OUTPUTS = ROOT / "data" / "outputs"
 EVALUATION_OUTPUTS = ROOT / "data" / "evaluation"
+ACTIVE_DECKS = set()
+DECK_JOB_LOCK = Lock()
 app = FastAPI(title="DECKLY")
 accounts.init()
 
@@ -40,10 +43,14 @@ class UploadFingerprint(BaseModel):
     sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
 
 
-def current_user(session: Optional[str] = Cookie(default=None)):
+def current_user(request: Request, session: Optional[str] = Cookie(default=None)):
     user = accounts.user_from_token(session)
     if not user:
         raise HTTPException(401, "Please sign in.")
+    if user["email"] == GUEST_EMAIL:
+        if not is_direct_local(request):
+            raise HTTPException(401, "The dev admin account is only available on localhost.")
+        return {**user, "dev_admin": True}
     return user
 
 
@@ -55,6 +62,8 @@ def _start_session(response: Response, user):
 
 def _clean_email(email):
     email = email.strip().lower()
+    if email == GUEST_EMAIL:
+        raise HTTPException(400, "This address is reserved for localhost sign-in.")
     if "@" not in email or "." not in email.split("@")[-1]:
         raise HTTPException(400, "Enter a valid email address.")
     return email
@@ -186,7 +195,8 @@ def history(user=Depends(current_user)):
 def _saved_result(run_id: str, user):
     if not re.fullmatch(r"[A-Za-z0-9_.-]+", run_id) or run_id in {".", ".."}:
         raise HTTPException(404, "Saved transformation not found.")
-    base_dirs = (OUTPUTS, EVALUATION_OUTPUTS / str(user["id"]), OUTPUTS / "evaluation" / str(user["id"]))
+    base_dirs = benchmark_outputs(EVALUATION_OUTPUTS, user["id"], OUTPUTS / "evaluation",
+                                  all_accounts=user.get("dev_admin", False))
     for directory in base_dirs:
         path = (directory / f"{run_id}.json").resolve()
         if path.is_file() and path.parent == directory.resolve():
@@ -233,8 +243,7 @@ def download_powerpoint(run_id: str, user=Depends(current_user)):
     return powerpoint_download(result, result.get("source_name") or "study-slides")
 
 
-@app.post("/api/run")
-def run(file: UploadFile = File(...), approach: str = Form("hybrid")):
+def save_upload(file):
     source_name = Path(file.filename or "deck").name
     extension = Path(source_name).suffix.casefold()
     if extension not in SUPPORTED_EXTENSIONS:
@@ -250,19 +259,26 @@ def run(file: UploadFile = File(...), approach: str = Form("hybrid")):
                 break
             source_hash.update(chunk)
             f.write(chunk)
-    stats = {"tokens": 0, "calls": 0, "providers": []}
+    return run_id, path, source_name, source_hash.hexdigest()
+
+
+def transform_upload(run_id, path, source_name, source_hash, approach, on_wait=None):
+    stats = {"tokens": 0, "calls": 0, "providers": [], "on_provider_wait": on_wait}
     started = time.perf_counter()
     outcome = {"source_name": source_name, "approach": approach,
                "started_at": datetime.now(timezone.utc).isoformat(), "status": "failed"}
     try:
         result = run_deck(path, approach, stats)
-        outcome["status"] = "success"
+        outcome["status"] = "fallback" if stats.get("planner_fallback") or stats.get("chapter_fallback_reason") else "success"
     except NotBuilt as e:
         outcome["error"] = str(e)
         raise HTTPException(501, str(e))
     except ValueError as e:
         outcome["error"] = str(e)
         raise HTTPException(400, str(e))
+    except (llm.ProviderUnavailable, llm.ModelMismatch) as e:
+        outcome.update(status="provider_unavailable", error=str(e))
+        raise HTTPException(503, str(e)) from e
     except LLMError as e:
         outcome["error"] = str(e)
         raise HTTPException(502, str(e))
@@ -277,12 +293,73 @@ def run(file: UploadFile = File(...), approach: str = Form("hybrid")):
         "id": run_id,
         "filename": source_name,
         "transformed_at": result["transformed_at"],
-        "source_sha256": source_hash.hexdigest(),
+        "source_sha256": source_hash,
     }
     (OUTPUTS / f"{run_id}.meta.json").write_text(json.dumps(history_item, ensure_ascii=False), encoding="utf-8")
-    return _with_lesson(result)
+    return result
+
+
+@app.post("/api/run")
+def run(file: UploadFile = File(...), approach: str = Form("hybrid")):
+    return _with_lesson(transform_upload(*save_upload(file), approach))
+
+
+@app.post("/api/deck-jobs", status_code=202)
+def queue_deck(background: BackgroundTasks, file: UploadFile = File(...), approach: str = Form("hybrid"),
+               user=Depends(current_user)):
+    upload = save_upload(file)
+    run_id = upload[0]
+    job = OUTPUTS / "deck-jobs" / f"{run_id}.json"
+    state = {"id": run_id, "owner": user["id"], "status": "queued", "message": "Waiting to start…"}
+
+    def update(**fields):
+        with DECK_JOB_LOCK:
+            state.update(fields)
+            write_json(job, state)
+
+    def execute():
+        def wait(provider, delay, reason):
+            update(**llm.provider_progress(provider, delay, reason))
+
+        try:
+            update(status="running", message="Processing slides…")
+            transform_upload(*upload, approach, on_wait=wait)
+            update(status="finished", message="Deck ready.", retry_at=None)
+        except HTTPException as exc:
+            status = "provider_unavailable" if exc.status_code == 503 else "failed"
+            update(status=status, message=exc.detail, retry_at=None)
+        except Exception:
+            update(status="failed", message="Could not process this deck. Check the file and try again.", retry_at=None)
+            raise
+        finally:
+            with DECK_JOB_LOCK:
+                ACTIVE_DECKS.discard(run_id)
+
+    update()
+    with DECK_JOB_LOCK:
+        ACTIVE_DECKS.add(run_id)
+    background.add_task(execute)
+    return {key: value for key, value in state.items() if key != "owner"}
+
+
+@app.get("/api/deck-jobs/{run_id}")
+def deck_job(run_id: str, user=Depends(current_user)):
+    if not re.fullmatch(r"[a-f0-9]{32}", run_id):
+        raise HTTPException(404, "Deck job not found.")
+    path = OUTPUTS / "deck-jobs" / f"{run_id}.json"
+    with DECK_JOB_LOCK:
+        if not path.is_file():
+            raise HTTPException(404, "Deck job not found.")
+        state = read_json(path)
+        if state.pop("owner") != user["id"]:
+            raise HTTPException(404, "Deck job not found.")
+        if state["status"] in {"queued", "running"} and run_id not in ACTIVE_DECKS:
+            state.update(status="interrupted", message="The server restarted. Upload the deck again to continue.",
+                         retry_at=None)
+    return state
 
 
 # Keep this last so it doesn't shadow the /api routes.
-app.include_router(build_router(lambda: EVALUATION_OUTPUTS, current_user, lambda: OUTPUTS / "evaluation"))
+app.include_router(build_router(lambda: EVALUATION_OUTPUTS, current_user, lambda: OUTPUTS / "evaluation",
+                                lambda: UPLOADS))
 app.mount("/", StaticFiles(directory=ROOT / "web", html=True), name="web")

@@ -37,24 +37,30 @@ def save_run(output, result, record):
     return {"run_id": run_id, **record}
 
 
-def run_method(args, source, approach, timings, metadata, on_rate_limit_wait):
-    stats = {"stage_seconds": dict(timings), "on_rate_limit_wait": on_rate_limit_wait}
+def run_method(args, source, approach, timings, metadata, on_provider_wait):
+    stats = {"stage_seconds": dict(timings), "on_provider_wait": on_provider_wait}
     record = {**metadata, "approach": approach, "phase": "methods", "started_at": utc_now()}
     start = time.perf_counter() - timings["extraction"]
     result = None
     try:
         result = run_extracted(source, approach, stats, planner="local", started=start)
-        record.update(status="success", quality=score(result, source), question_style=result["meta"]["question_style"])
+        fallback = stats.get("chapter_fallback_reason") or stats.get("chapter_synthesis_fallback")
+        record.update(status="fallback" if fallback else "success", quality=score(result, source),
+                      question_style=result["meta"]["question_style"])
+        if fallback:
+            record["error"] = fallback
+    except (llm.ProviderUnavailable, llm.ModelMismatch) as exc:
+        record.update(status="provider_unavailable", error=str(exc))
     except llm.LLMError as exc:
         record.update(status="failed", error=str(exc))
     metrics = result["meta"]["metrics"] if result is not None else summarize(stats, time.perf_counter() - start)
     return result, save_run(args.output, result, {**record, **metrics})
 
 
-def compare_planner(args, source, result, tree_run, planner, metadata, on_rate_limit_wait):
+def compare_planner(args, source, result, tree_run, planner, metadata, on_provider_wait):
     record = {**metadata, "approach": tree_run["approach"], "phase": "planner_ab",
               "tree_run_id": tree_run["run_id"], "requested_planner": planner, "started_at": utc_now()}
-    stats = {"on_rate_limit_wait": on_rate_limit_wait}
+    stats = {"on_provider_wait": on_provider_wait}
     start = time.perf_counter()
     variant = None
     try:
@@ -63,6 +69,8 @@ def compare_planner(args, source, result, tree_run, planner, metadata, on_rate_l
         variant = {**result, "plan_text": plan, "details_missed": find_missed(source[0], source[1], plan)}
         record.update(status="fallback" if stats.get("planner_fallback") else "success",
                       quality=score(variant, source))
+    except (llm.ProviderUnavailable, llm.ModelMismatch) as exc:
+        record.update(status="provider_unavailable", error=str(exc))
     except llm.LLMError as exc:
         record.update(status="failed", error=str(exc))
     metrics = summarize(stats, sum(stats.get("stage_seconds", {}).values()))
@@ -103,14 +111,17 @@ def export(output, benchmark_id, rows):
         attempts = [row for row in rows if row["phase"] == "methods" and row["approach"] == method]
         completed = [row for row in attempts if row["status"] == "success"]
         full_usage = [row for row in completed if not row["usage_unknown_requests"]]
+        latencies = [row["latency_seconds"] for row in completed if row["latency_seconds"] is not None]
         summary.append({
             "method": method,
             "total_runs": len(attempts),
             "completed_runs": len(completed),
+            "provider_unavailable_runs": sum(row["status"] == "provider_unavailable" for row in attempts),
             "full_usage_runs": len(full_usage),
             "median_seconds": round(median(row["total_seconds"] for row in completed), 4) if completed else None,
-            "median_latency_seconds": round(median(row["latency_seconds"] for row in completed), 4) if completed else None,
+            "median_latency_seconds": round(median(latencies), 4) if latencies else None,
             "median_rate_limit_wait_seconds": round(median(row["rate_limit_wait_seconds"] for row in completed), 4) if completed else None,
+            "median_provider_wait_seconds": round(median(row["provider_wait_seconds"] for row in completed), 4) if completed else None,
             "median_prompt_bytes": median(row["prompt_bytes"] for row in completed) if completed else None,
             "median_input_tokens": median(row["input_tokens"] for row in full_usage) if full_usage else None,
             "median_output_tokens": median(row["output_tokens"] for row in full_usage) if full_usage else None,
@@ -125,7 +136,7 @@ def export(output, benchmark_id, rows):
     return target
 
 
-def run(args, *, benchmark_id=None, source_name=None, on_source=None, on_run=None, on_rate_limit_wait=None):
+def run(args, *, benchmark_id=None, source_name=None, on_source=None, on_run=None, on_provider_wait=None):
     stats = {}
     with measure(stats, "extraction"):
         source = extract(args.deck, with_visuals=True, slide_range=args.slides)
@@ -155,7 +166,7 @@ def run(args, *, benchmark_id=None, source_name=None, on_source=None, on_run=Non
             offset = repeat % len(args.methods)
             for method in args.methods[offset:] + args.methods[:offset]:
                 result, row = run_method(args, source, method, stats["stage_seconds"],
-                                         {**metadata, "repeat": repeat + 1}, on_rate_limit_wait)
+                                         {**metadata, "repeat": repeat + 1}, on_provider_wait)
                 rows.append(row)
                 if on_run:
                     on_run(row)
@@ -166,7 +177,7 @@ def run(args, *, benchmark_id=None, source_name=None, on_source=None, on_run=Non
             export(args.output, benchmark_id, rows)
         if args.planner_ab and tree:
             for planner in ("local", "llm"):
-                row = compare_planner(args, source, *tree, planner, metadata, on_rate_limit_wait)
+                row = compare_planner(args, source, *tree, planner, metadata, on_provider_wait)
                 rows.append(row)
                 if on_run:
                     on_run(row)
@@ -194,7 +205,7 @@ def main():
     parser.add_argument("--timeout", type=float, default=45)
     parser.add_argument("--max-output-tokens", type=int, help="Apply the same output ceiling to every model call")
     parser.add_argument("--retry-wait-limit", type=float, default=llm.rate_limit_wait_budget(),
-                        help="Total seconds a method run may spend waiting for rate limits")
+                        help="Total seconds a method run may spend waiting for temporary provider errors")
     parser.add_argument("--repeats", type=int, default=1)
     parser.add_argument("--planner-ab", action="store_true")
     parser.add_argument("--output", type=Path, default=llm.ROOT / "data" / "outputs")

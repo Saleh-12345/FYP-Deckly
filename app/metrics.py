@@ -57,8 +57,15 @@ def with_latency_breakdown(row):
     elapsed = row.get("total_seconds")
     latency = None
     accepted_truncation = any(request.get("status") == "success" for request in failed)
-    if elapsed is not None and row.get("status") not in {"failed", "fallback"} and not accepted_truncation:
-        latency = round(max(0, elapsed - row.get("retry_wait_seconds", 0) - failed_seconds), 4)
+    retry_seconds = row.get("retry_wait_seconds", 0)
+    parallel_work = row.get("parallel_retry_work_seconds")
+    parallel_wall = row.get("parallel_retry_wall_seconds")
+    parallel_unmeasured = (row.get("chapter_workers", 1) > 1 and bool(failed or retry_seconds)
+                           and (parallel_work is None or parallel_wall is None))
+    if (elapsed is not None and row.get("status") not in {"failed", "fallback", "provider_unavailable"}
+            and not accepted_truncation and not parallel_unmeasured):
+        excluded = max(0, retry_seconds + failed_seconds - (parallel_work or 0)) + (parallel_wall or 0)
+        latency = round(max(0, elapsed - excluded), 4)
     return {
         **row,
         "stages": stages,
@@ -107,12 +114,21 @@ def summarize(stats, seconds):
         "retry_wait_seconds": round(sum(r["seconds"] for r in retry_waits), 4),
         "rate_limit_wait_seconds": round(sum(r["seconds"] for r in retry_waits
                                             if r["reason"] == "rate_limit"), 4),
+        "provider_wait_seconds": round(sum(r["seconds"] for r in retry_waits
+                                          if r["reason"] in {"rate_limit", "provider_http", "provider_transport"}), 4),
+        "parallel_retry_work_seconds": stats.get("parallel_retry_work_seconds"),
+        "parallel_retry_wall_seconds": stats.get("parallel_retry_wall_seconds"),
         "stages": stages,
         "failed_stage": stats.get("failed_stage"),
         "planner": stats.get("planner"),
         "planner_fallback": stats.get("planner_fallback"),
         "embedding_model": stats.get("embedding_model"),
         "group_count": stats.get("group_count"),
+        "chapter_count": stats.get("chapter_count"),
+        "chapter_workers": stats.get("chapter_workers", 1),
+        "chapter_fallback_count": stats.get("chapter_fallback_count"),
+        "chapter_fallback_reason": stats.get("chapter_fallback_reason"),
+        "chapter_synthesis_fallback": stats.get("chapter_synthesis_fallback"),
         "coverage_cleanup": stats.get("coverage_cleanup"),
         "usage_unknown_requests": sum(r.get("total_tokens") is None for r in requests),
         "total_seconds": round(seconds, 4),

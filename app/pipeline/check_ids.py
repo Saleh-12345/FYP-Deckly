@@ -80,7 +80,7 @@ def ensure_all_placed(pyramid, units, stats, tries=3):
             if llm.prompt_exceeds_budget(text):
                 break
             mapping = llm.ask_json(text, "small", stats)
-        except llm.ModelMismatch:
+        except (llm.ProviderUnavailable, llm.ModelMismatch):
             raise
         except (llm.LLMError, OSError):
             break

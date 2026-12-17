@@ -15,14 +15,15 @@ from app.metrics import measure
 from app.pipeline.slide_cards import make_slides, study_slides
 
 
-METHODS = {"linear": "Linear export", "rules": "Rules", "single": "Single prompt", "hybrid": "Hybrid"}
+METHODS = {"linear": "Linear export", "rules": "Rules", "single": "Single prompt", "hybrid": "Hybrid",
+           "teaching": "Teaching briefs"}
 SOURCE_ID = re.compile(r"S(\d+)\.(\d+)")
 FORMULA = re.compile(r"[=∑∫√≤≥≠±×÷∂∇<>]|\b[OΘΩ]\s*\(")
 WORDS = re.compile(r"[^\W\d_]{3,}", re.UNICODE)
 FACT_LIMIT = 145
 PROSE_WORDS_PER_SLIDE = 38
 PROSE_CHARS_PER_SLIDE = 245
-BLOCKS_PER_SLIDE = 3
+BLOCKS_PER_SLIDE = 4
 CODE_LINES_PER_SLIDE = 6
 CODE = re.compile(r"^[ \t]*\d+[^\S\n]{2,}\S[^\n]*\n(?:[^\n]*\n)*?[ \t]*\d+[^\S\n]{2,}\S", re.MULTILINE)
 ROLES = {
@@ -33,10 +34,6 @@ ROLES = {
     "limitations": ("Conditions and limits", re.compile(
         r"\b(?:properties|limits?|limitations?|caveats?|edge cases?|complexity|running time)\b", re.I)),
     "practice": ("Practice", re.compile(r"\b(?:practice|exercises?|quiz|try it)\b", re.I)),
-}
-LESSON_LABELS = {role: label for role, (label, _) in ROLES.items()} | {
-    "opening": "Think first", "explanation": "Explanation", "visual": "Source visual",
-    "recap": "Recap",
 }
 REFERENCE = re.compile(
     r"\b(?:course (?:description|outline|objectives|outcomes)|team (?:members|develop)|"
@@ -49,12 +46,18 @@ class Direction(BaseModel):
     layout: Literal["focus", "columns"]
     lead: str
     support: list[str] = Field(default_factory=list, max_length=4)
-    visual_first: bool = False
     headline: str = Field(default="", max_length=96)
 
 
 class Directions(BaseModel):
     slides: list[Direction]
+
+
+class TeachingBrief(BaseModel):
+    section: str
+    mode: Literal["explanation", "comparison", "worked_example"]
+    takeaway: str
+    evidence: list[str] = Field(min_length=1, max_length=2)
 
 
 @dataclass(frozen=True)
@@ -97,9 +100,9 @@ def _claim_sentences(text):
             for sentence in sentences]
 
 
-def lesson_title(value, fallback="Core concept"):
+def lesson_title(value, fallback=""):
     title = " ".join(str(value or "").split()).strip(" .:–—")
-    if not title or title.endswith("?") or re.fullmatch(r"(?:slide|page) \d+", title, re.I):
+    if not title or title.endswith("?") or re.fullmatch(r"(?:slide|page|concept|key idea|section) \d+|core concept|key idea", title, re.I):
         return fallback
     return excerpt(title, 105)
 
@@ -190,62 +193,54 @@ def _sections(result):
                 ]}
                 for saved, draft in zip(cards, skeleton)
             ]
-    source_visuals = {visual["id"]: visual for visual in result.get("visuals") or []}
-    sections, placed_visuals = [], set()
+    visuals = {visual["id"]: visual for visual in result.get("visuals") or []}
+    pages = {}
+
+    def page_section(key, question="", appendix=False):
+        return pages.setdefault(key, {
+            "id": f"B{len(pages) + 2}", "page": key if isinstance(key, int) else None,
+            "original_question": question, "source": {}, "titles": {}, "images": {}, "appendix": appendix,
+        })
+
     for index, card in enumerate(cards, 1):
         if card.get("kind") == "opening":
             continue
-        source, images, titles = {}, [], {}
-        for number, item in enumerate(card.get("content") or [], 1):
-            image_ids = [uid for uid in item.get("visual_ids", []) if uid in source_visuals]
-            known_id = item.get("source_id")
-            uid = known_id or (image_ids[0] if image_ids else f"C{index}.{number}")
-            source[uid] = item.get("text", "").removeprefix("[Text recognized in image]\n")
-            titles[uid] = item.get("source_title")
-            for visual_id in image_ids:
-                if visual_id not in placed_visuals:
-                    images.append(source_visuals[visual_id])
-                    placed_visuals.add(visual_id)
         question = card.get("question") or card.get("title") or ""
-        usable_titles = list(dict.fromkeys(lesson_title(title, "") for title in titles.values() if title))
-        usable_titles = [title for title in usable_titles if title]
-        section = {"id": f"B{index}", "title": usable_titles[0] if usable_titles else lesson_title(
-                   card.get("title"), "Core concept" if index <= 2 else f"Concept {index - 1}"),
-                   "original_question": question, "source": source, "images": images,
-                   "appendix": card.get("kind") == "appendix"}
-        section["appendix"] |= (all(REFERENCE.search(title) for title in usable_titles)
-                                if usable_titles else bool(REFERENCE.search(question)))
-        pages = defaultdict(dict)
-        for uid, value in sorted(source.items(), key=lambda item: source_position(item[0]) if SOURCE_ID.fullmatch(
-                item[0]) else (0, 0)):
-            pages[source_position(uid)[0]][uid] = value
-        if ((len(source) >= 12 or len(usable_titles) > 1) and None not in pages and len(pages) > 1
-                and all(source_position(image["id"])[0] in pages for image in images)):
-            for page, items in sorted(pages.items()):
-                title = next((lesson_title(titles[uid], "") for uid in items
-                              if lesson_title(titles[uid], "")), section["title"])
-                subset = {**section, "id": f"B{index}P{page}", "title": title, "source": items,
-                          "images": [image for image in images if source_position(image["id"])[0] == page],
-                          "appendix": section["appendix"] or bool(REFERENCE.search(title))}
-                subset["facts"] = [fact for fact in _facts(subset, subset["id"], items) if fact.source not in source_visuals]
-                sections.append(subset)
-        elif source or images:
-            ordered = {uid: text for page in pages.values() for uid, text in page.items()}
-            section["facts"] = [fact for fact in _facts(section, section["id"], ordered)
-                                if fact.source not in source_visuals]
-            sections.append(section)
-    for visual_id, visual in source_visuals.items():
-        if visual_id not in placed_visuals:
-            page = visual.get("slide") or source_position(visual_id)[0]
-            section = next((item for item in sections if page is not None
-                            and any(source_position(uid)[0] == page for uid in item["source"])), None)
-            if section is None:
-                section = {"id": f"V{len(sections) + 1}", "title": "Source visual", "source": {},
-                           "original_question": "",
-                           "facts": [], "images": [], "appendix": True}
-                sections.append(section)
-            section["images"].append(visual)
-    return sections
+        items = []
+        for number, item in enumerate(card.get("content") or [], 1):
+            image_ids = [uid for uid in item.get("visual_ids", []) if uid in visuals]
+            uid = item.get("source_id") or next(iter(image_ids), f"C{index}.{number}")
+            items.append((uid, item, image_ids))
+        if not items:
+            page_section(f"C{index}", question)
+        for uid, item, image_ids in sorted(items, key=lambda entry: tuple(value or 0 for value in source_position(entry[0]))):
+            page = source_position(uid)[0]
+            section = page_section(page if page is not None else f"C{index}",
+                                   question, card.get("kind") == "appendix")
+            section["source"][uid] = item.get("text", "").removeprefix("[Text recognized in image]\n")
+            if title := lesson_title(item.get("source_title")):
+                section["titles"][uid] = title
+            section["images"].update((image_id, visuals[image_id]) for image_id in image_ids)
+    for uid, visual in visuals.items():
+        page = visual.get("slide") or source_position(uid)[0]
+        section = page_section(page if page is not None else uid)
+        section["images"][uid] = visual
+
+    for section in pages.values():
+        source = section["source"]
+        title = next(iter(section.pop("titles").values()), "") or lesson_title(section["original_question"])
+        if not title:
+            first_line = next((line.strip() for uid, text in source.items() if uid not in visuals
+                               for line in text.splitlines() if line.strip() and not line.startswith("[")), "")
+            heading = first_line.split(".", 1)[0] if not FORMULA.search(first_line) else first_line
+            title = lesson_title(excerpt(heading, 60)) or section["original_question"] or "Lecture material"
+        section["title"] = title
+        section["appendix"] |= bool(REFERENCE.search(title))
+        section["images"] = list(section["images"].values())
+        ordered = dict(sorted(source.items(), key=lambda item: source_position(item[0])
+                              if SOURCE_ID.fullmatch(item[0]) else (0, 0)))
+        section["facts"] = [fact for fact in _facts(section, section["id"], ordered) if fact.source not in visuals]
+    return list(pages.values())
 
 
 def _strength(fact):
@@ -288,7 +283,7 @@ def _draft(section):
     chosen = _distinct_support(lead, priority)
     layout = "columns" if len(chosen) >= 4 and not section["images"] else "focus"
     return Direction(section=section["id"], layout=layout, lead=lead.id if lead else "",
-                     support=[fact.id for fact in chosen], visual_first=not lead)
+                     support=[fact.id for fact in chosen])
 
 
 def _model_directions(sections, drafts, method, stats):
@@ -339,20 +334,69 @@ def _model_directions(sections, drafts, method, stats):
     return directions, len(repaired)
 
 
-def _image_context(visual, facts):
-    page, position = source_position(visual["id"])
-    if page is None:
-        return None
-    candidates = [fact for fact in facts if source_position(fact.source)[0] == page and fact.kind != "code"]
-    if not candidates:
-        return None
-    keywords = set(WORDS.findall(visual.get("ocr_text", "").casefold()))
-    caption = max(candidates, key=lambda fact: (
-        len(keywords.intersection(WORDS.findall(fact.text.casefold()))),
-        _strength(fact),
-        -abs(source_position(fact.source)[1] - position),
-    ))
-    return replace(caption, text=excerpt(caption.text, 108))
+def _brief_payload(section, draft):
+    facts = [fact for fact in section["facts"] if fact.kind != "code"]
+    suggested = {draft.lead, *draft.support}
+    priority = sorted(facts, key=lambda fact: (fact.id in suggested, _strength(fact)), reverse=True)
+    selected = {fact.id for fact in priority[:16]}
+    return {"section": section["id"], "topic": section["title"],
+            "question": excerpt(section["original_question"], 145),
+            "facts": [[fact.id, excerpt(fact.text, 190)] for fact in facts if fact.id in selected]}
+
+
+def _parse_briefs(value, payload, sections):
+    if not isinstance(value, dict) or not isinstance(value.get("briefs"), list):
+        return {}
+    allowed = {item["section"]: {fact[0] for fact in item["facts"]} for item in payload}
+    accepted = {}
+    for item in value["briefs"]:
+        try:
+            brief = TeachingBrief.model_validate(item)
+        except ValidationError:
+            continue
+        ids = [brief.takeaway, *brief.evidence]
+        if (brief.section in accepted or len(set(ids)) != len(ids)
+                or not set(ids) <= allowed.get(brief.section, set())):
+            continue
+        if brief.mode != "explanation" and len(brief.evidence) != 2:
+            continue
+        if brief.mode == "worked_example":
+            section = sections[brief.section]
+            facts = [fact.text for fact in section["facts"] if fact.id in ids]
+            signposted = ROLES["example"][1].search(section["title"]) or any(
+                ROLES["example"][1].search(fact.text) and len(fact.text.split()) < 9 for fact in section["facts"])
+            worked_numbers = re.search(r"\d+\s*[-+×÷*/]\s*\d+\s*=", " ".join(facts))
+            if not (signposted or worked_numbers):
+                continue
+        accepted[brief.section] = brief
+    return accepted
+
+
+def _model_teaching_briefs(sections, drafts, stats):
+    lookup = {section["id"]: section for section in sections}
+    payload = [_brief_payload(section, drafts[section["id"]]) for section in sections]
+
+    def request(batch):
+        prompt = llm.prompt("teaching_briefs.txt", SECTIONS=json.dumps(batch, ensure_ascii=False, separators=(",", ":")))
+        if llm.prompt_exceeds_budget(prompt):
+            if len(batch) == 1:
+                stats.setdefault("teaching_brief_error", "A teaching section exceeded the prompt budget.")
+                return {}
+            mid = len(batch) // 2
+            return {**request(batch[:mid]), **request(batch[mid:])}
+        try:
+            answer = llm.ask_json(prompt, "small", stats, validate=lambda value: bool(_parse_briefs(value, batch, lookup)))
+        except (llm.ProviderUnavailable, llm.ModelMismatch):
+            raise
+        except llm.LLMError as exc:
+            stats.setdefault("teaching_brief_error", str(exc))
+            return {}
+        return _parse_briefs(answer, batch, lookup)
+
+    briefs = {}
+    for start in range(0, len(payload), 4):
+        briefs.update(request(payload[start:start + 4]))
+    return briefs
 
 
 def _teaching_blocks(facts):
@@ -406,34 +450,38 @@ def _fit_long_claim(block):
     opening = " ".join(block.text.split()[:30])
     if len(opening) < len(block.text):
         opening += "…"
-    return replace(block, text=excerpt(opening, PROSE_CHARS_PER_SLIDE - 22), label="Source excerpt")
+    return replace(block, text=excerpt(opening, PROSE_CHARS_PER_SLIDE - 22))
 
 
-def _teaching_groups(facts):
-    """Use a density budget before rendering, keeping complete claims together."""
-    group, words, chars = [], 0, 0
-    for block in _teaching_blocks(facts):
-        if block.kind != "code":
-            block = _fit_long_claim(block)
-        body = visible_body(block)
-        block_words = len(body.split())
-        block_chars = len(body)
-        new_topic = re.search(r"^Case \d+:|\bin action$", block.text, re.I)
-        if group and (block.kind == "code" or new_topic or sum(fact.kind != "heading" for fact in group) == BLOCKS_PER_SLIDE
-                      or words + block_words > PROSE_WORDS_PER_SLIDE or chars + 1 + block_chars > PROSE_CHARS_PER_SLIDE):
-            yield group
-            group, words, chars = [], 0, 0
-        if block.kind == "code":
-            yield [block]
+def _compact_facts(facts, selected_ids, *, linear=False, has_images=False):
+    blocks = list(_teaching_blocks(facts))
+    if not linear:
+        priority = {uid: index for index, uid in enumerate(selected_ids)}
+        blocks.sort(key=lambda fact: (fact.kind != "code", not FORMULA.search(fact.text),
+                                      priority.get(fact.id, len(priority))))
+    selected = []
+    seen = set()
+    words = chars = 0
+    for fact in blocks:
+        normalized = "".join(character for character in fact.text.casefold() if character.isalnum())
+        if normalized in seen:
             continue
-        if new_topic:
-            group.append(replace(block, kind="heading"))
-        else:
-            group.append(block)
-            words += block_words
-            chars += block_chars + 1
-    if group:
-        yield group
+        if fact.kind == "code":
+            if not selected:
+                selected.append(fact)
+                break
+            continue
+        fitted = _fit_long_claim(fact)
+        body = visible_body(fitted)
+        if words + len(body.split()) > PROSE_WORDS_PER_SLIDE or chars + len(body) > PROSE_CHARS_PER_SLIDE:
+            continue
+        selected.append(fitted)
+        seen.add(normalized)
+        words += len(body.split())
+        chars += len(body) + 1
+        if len(selected) == BLOCKS_PER_SLIDE - int(has_images):
+            break
+    return selected
 
 
 def _role(title, facts):
@@ -448,62 +496,9 @@ def _role(title, facts):
     return "explanation"
 
 
-def _title_for_group(title, facts, index):
-    first = facts[0].text
-    if re.match(r"^Case \d+:", first, re.I):
-        return lesson_title(first, title)
-    if re.search(r"\bin action$", first, re.I) and len(first.split()) < 9:
-        return lesson_title(first, title)
-    if facts[0].kind == "code":
-        lines = first.splitlines()
-        if re.fullmatch(r"[A-Z][A-Z-]+\(.*\)", lines[0]):
-            return lesson_title(lines[0], title)
-        numbers = [match[1] for line in lines if (match := re.match(r"^\s*(\d+)\s", line))]
-        if numbers:
-            label = f"lines {numbers[0]}–{numbers[-1]}" if len(numbers) > 1 else f"line {numbers[0]}"
-            return f"{title} · {label}"
-    if index and facts[0].label and len(facts[0].label) >= 8:
-        return lesson_title(facts[0].label, title)
-    return f"{title} (continued)" if index else title
-
-
-def _shortest_path_example(section):
-    """Instantiate an extracted min-via-k rule with clearly hypothetical distances."""
-    for fact in section["facts"]:
-        if not re.search(r"dij\(k\)\s*=\s*min\s*\(.*dik\(k[−-]1\).*dkj\(k[−-]1\)", fact.text):
-            continue
-        direct, first_leg, second_leg = 10, 3, 4
-        via = first_leg + second_leg
-        return fact, {"layout": "lesson", "title": "A route through k can shorten the distance", "role": "example",
-                "question": f"Would you keep the current distance of {direct} or go through k?",
-                "comparison": True,
-                "facts": [
-                    Fact("", fact.source, f"i → j: {direct}", label="Current route"),
-                    Fact("", fact.source, f"i → k → j: {first_leg} + {second_leg} = {via}", label="Through k"),
-                    Fact("", fact.source, f"min({direct}, {via}) = {min(direct, via)}", "equation", "New distance")
-                ],
-                "presenter_notes": f"Compare the current distance of {direct} with the sum of both legs through k. "
-                                   f"Record {min(direct, via)}. If the detour costs more, keep {direct}."}
-    return None
-
-
-def _recap(opening, closing_candidates, core_rule):
-    if not opening or len(closing_candidates) < 2:
-        return None
-    terms = set(WORDS.findall(opening["title"].casefold()))
-    selected = sorted(closing_candidates, key=lambda fact: (
-        len(terms.intersection(WORDS.findall(fact.text.casefold()))), _strength(fact)), reverse=True)
-    candidates = _distinct_support(None, [*([core_rule] if core_rule else []), *selected])
-    takeaways = next(_teaching_groups(candidates), [])
-    if not takeaways:
-        return None
-    return {"layout": "lesson", "role": "recap", "title": "Key takeaways", "facts": takeaways,
-            "question": opening["title"]}
-
-
 def compose(result, method, stats):
     """Compose a lesson from its question plan and source evidence."""
-    if method not in {"rules", "single", "hybrid"}:
+    if method not in METHODS:
         raise ValueError("Unknown slide composition method.")
     sections = _sections(result)
     cards = study_slides(result)
@@ -513,11 +508,20 @@ def compose(result, method, stats):
     model_sections = [section for section in sections if section["facts"] and not section["appendix"]]
     if method == "hybrid":
         model_sections = [section for section in model_sections if section["images"] or len(section["facts"]) > 8]
-    stats["composition_candidate_sections"] = len(model_sections) if method != "rules" else 0
+    if method == "teaching":
+        model_sections = [section for section in model_sections
+                          if sum(fact.kind != "code" for fact in section["facts"]) >= 2
+                          and (section["images"] or len(section["facts"]) >= 6)]
+    stats["composition_candidate_sections"] = len(model_sections) if method not in {"rules", "linear"} else 0
     repairs = 0
-    if method != "rules" and model_sections:
+    briefs = {}
+    applied = 0
+    if method not in {"rules", "linear"} and model_sections:
         with measure(stats, "composition_model"):
-            directions, repairs = _model_directions(model_sections, directions, method, stats)
+            if method == "teaching":
+                briefs = _model_teaching_briefs(model_sections, directions, stats)
+            else:
+                directions, repairs = _model_directions(model_sections, directions, method, stats)
 
     scenes = []
     used_questions = set()
@@ -525,66 +529,56 @@ def compose(result, method, stats):
         scenes.append({"layout": "opening", "role": "opening", "title": opening["title"],
                        "setup": opening.get("setup")})
         used_questions.add(opening["title"])
-    all_facts = [fact for section in sections for fact in section["facts"]]
-    references, note_only, closing_candidates = [], {}, []
-    core_rule = None
+    if method == "linear":
+        sections.sort(key=lambda section: (section["page"] is None, section["page"] or 0))
+    next_transition = 0
     with measure(stats, "placement"):
-        for section in sections:
+        for index, section in enumerate(sections):
             draft = directions[section["id"]]
-            lookup = {fact.id: fact for fact in section["facts"]}
-            facts = section["facts"]
             title = lesson_title(draft.headline, section["title"])
-            evidence = " ".join([section["title"], *(fact.text for fact in facts)])
+            evidence = " ".join([section["title"], *(fact.text for fact in section["facts"])])
             if set(re.findall(r"\d+(?:\.\d+)?", title)) - set(re.findall(r"\d+(?:\.\d+)?", evidence)):
                 title = section["title"]
-            notes = section["source"]
-            visuals = [{"layout": "visual", "role": "visual", "title": title, "visual": image,
-                        "caption": _image_context(image, all_facts)} for image in section["images"]]
-            if not facts and not visuals and notes:
-                # A source title or a placeholder is already accounted for in notes.
-                note_only.update(notes)
-                continue
-            groups = list(_teaching_groups(facts))
-            group = [{"layout": "lesson", "role": _role(title, chunk),
-                      "title": _title_for_group(title, chunk, index), "facts": chunk}
-                     for index, chunk in enumerate(groups)]
-            for scene in group:
-                if scene["role"] == "comparison" and draft.layout == "columns" and len(scene["facts"]) == 2:
-                    scene["comparison"] = True
-            if len(visuals) == 1 and len(groups) == 1 and len(facts) == 1 and not draft.visual_first:
-                visuals[0]["lead"] = facts[0]
-                group = visuals
-            elif draft.visual_first:
-                group = visuals + group
-            else:
-                group.extend(visuals)
-            if not group:
-                continue
-            group[0]["notes"] = notes
+
+            candidates = [fact for fact in section["facts"] if fact.text != title]
+            preferred = [draft.lead, *draft.support]
+            brief = briefs.get(section["id"])
+            if brief:
+                preferred = ([brief.takeaway, *brief.evidence] if brief.mode == "explanation"
+                             else [*brief.evidence, brief.takeaway])
+            facts = _compact_facts(candidates, preferred, linear=method == "linear",
+                                   has_images=bool(section["images"]))
+            scene = {
+                "layout": "lesson", "title": title, "role": _role(title, facts) if facts else "explanation",
+                "facts": facts, "notes": section["source"], "images": section["images"],
+                "appendix": section["appendix"],
+            }
+            selected_ids = {fact.id for fact in facts}
+            if brief and brief.takeaway in selected_ids and selected_ids.intersection(brief.evidence):
+                scene["teaching_mode"] = brief.mode
+                order = {uid: index for index, uid in enumerate(preferred)}
+                facts.sort(key=lambda fact: order.get(fact.id, len(order)))
+                scene["comparison"] = (brief.mode == "comparison" and not scene["images"]
+                                       and set(brief.evidence) <= selected_ids)
+                if brief.mode == "worked_example":
+                    scene["role"] = "example"
+                applied += 1
+            elif draft.layout == "columns" and scene["role"] == "comparison" and len(facts) == 2 and not scene["images"]:
+                scene["comparison"] = True
+            elif method in {"rules", "linear"}:
+                order = {fact.id: index for index, fact in enumerate(candidates)}
+                facts.sort(key=lambda fact: order[fact.id])
             question = section["original_question"]
-            if question.endswith("?") and question not in used_questions and not section["appendix"]:
-                group[0]["question"] = question
-                used_questions.add(question)
-            for scene in group:
-                scene["appendix"] = section["appendix"]
-            if section["appendix"]:
-                references.extend(group)
-                continue
-            scenes.extend(group)
-            if lead := lookup.get(draft.lead):
-                if len(lead.text) < 200 and len(lead.text.split()) >= 5:
-                    closing_candidates.append(lead)
-            if not core_rule and (worked := _shortest_path_example(section)):
-                core_rule, example = worked
-                scenes.append(example)
-    if note_only:
-        if not scenes:
-            scenes.append({"layout": "opening", "role": "opening", "title": "Source notes",
-                           "setup": "Open the speaker notes for source details."})
-        scenes[0]["notes"] = {**scenes[0].get("notes", {}), **note_only}
-    if recap := _recap(opening, closing_candidates, core_rule):
-        scenes.append(recap)
-    scenes.extend(references)
+            if method != "linear" and question.endswith("?") and question != title:
+                scene["original_question"] = question
+                if question not in used_questions and index >= next_transition and not section["appendix"]:
+                    scene["question"] = question
+                    used_questions.add(question)
+                    next_transition = index + 3
+            scenes.append(scene)
+    if method == "teaching":
+        stats["teaching_briefs_applied"] = applied
+        repairs = len(model_sections) - applied
     return scenes, repairs
 
 
@@ -597,13 +591,9 @@ def lesson_cards(scenes, *, include_notes=False):
         content = [{"text": fact.text, "source_id": fact.source, "source_ids": fact.sources,
                     "label": fact.label, "format": fact.kind}
                    for fact in facts if fact.text != scene["title"]]
-        if scene["layout"] == "visual":
-            visual = scene["visual"]
-            content = [{"text": fact.text, "source_id": fact.source}
-                       for fact in dict.fromkeys([scene.get("lead"), scene["caption"]]) if fact]
-            content.append({"text": "", "source_id": visual["id"], "visual_ids": [visual["id"]]})
+        content.extend({"text": "", "source_id": visual["id"], "visual_ids": [visual["id"]]}
+                       for visual in scene.get("images", []))
         card = {"kind": "appendix" if scene.get("appendix") else role, "title": scene["title"],
-                "topic": "Reference" if scene.get("appendix") else LESSON_LABELS[role],
                 "question": scene.get("question"), "setup": scene.get("setup"), "content": content}
         if include_notes:
             source_notes = scene.get("notes", {})
@@ -612,5 +602,7 @@ def lesson_cards(scenes, *, include_notes=False):
                                  if text.strip() and text.strip() != scene["title"]]
                 if scene.get("presenter_notes"):
                     card["notes"].insert(0, {"text": scene["presenter_notes"]})
+            if scene.get("original_question") and scene["original_question"] != scene.get("question"):
+                card.setdefault("notes", []).insert(0, {"text": scene["original_question"]})
         cards.append(card)
     return cards

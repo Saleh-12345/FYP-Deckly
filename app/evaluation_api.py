@@ -4,11 +4,11 @@ import hashlib
 import io
 import json
 import logging
-import math
 import random
 import re
 import secrets
 import sqlite3
+import tempfile
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
@@ -23,11 +23,13 @@ from pydantic import BaseModel, Field, ValidationError
 
 from app import llm
 from app.metrics import with_latency_breakdown
+from app.pair_review import FORMATS as REVIEW_FORMATS, register_pair_reviews
 from app.pipeline.extract import SUPPORTED_EXTENSIONS, extract
 from app.pipeline.run_deck import APPROACHES, make_slides
+from app.pipeline.slide_visuals import restore_visuals
 from app.pptx_export import powerpoint_attachment, powerpoint_download
 from app.slide_composition import METHODS as COMPOSITION_METHODS, compose, lesson_cards
-from evaluation.compose_benchmark import composition_csv, fixed_plan, run_composition
+from evaluation.compose_benchmark import COMPOSITION_REVISION, composition_csv, fixed_plan, run_composition
 from evaluation.pricing import deepseek_flash_estimate
 from evaluation.run_all import run, utc_now, write_results_csv
 
@@ -79,6 +81,25 @@ class Rating(BaseModel):
     evidence: str = Field(default="", max_length=4000)
 
 
+def count_source_pages(path):
+    extension = Path(path).suffix.casefold()
+    if extension == ".pptx":
+        from pptx import Presentation
+        return len(Presentation(str(path)).slides)
+    if extension == ".pdf":
+        from pypdf import PdfReader
+        reader = PdfReader(str(path))
+        if reader.is_encrypted:
+            raise ValueError("Encrypted PDFs are not supported.")
+        return len(reader.pages)
+    if extension == ".ppt":
+        from app.pipeline.extract import extract
+        return max((unit["slide"] for unit in extract(path)[0]), default=0)
+    if extension == ".docx":
+        return 1
+    raise ValueError("Choose a PowerPoint, PDF, or Word file.")
+
+
 def read_json(path):
     return json.loads(path.read_text(encoding="utf-8"))
 
@@ -94,17 +115,22 @@ def private_output(root, owner):
     return root / str(owner)
 
 
-def benchmark_outputs(root, owner, legacy_root=None):
+def benchmark_outputs(root, owner, legacy_root=None, *, all_accounts=False):
     outputs = [private_output(root, owner), root]
     if legacy_root is not None:
         outputs.extend((private_output(legacy_root, owner), legacy_root.parent))
+    if all_accounts:
+        for directory in (root, legacy_root):
+            if directory is not None and directory.is_dir():
+                outputs.extend(path for path in sorted(directory.iterdir())
+                               if re.fullmatch(r"[0-9]+", path.name) and path.is_dir() and not path.is_symlink())
     return list(dict.fromkeys(outputs))
 
 
-def batch_path(root, owner, batch_id, legacy_root=None):
+def batch_path(root, owner, batch_id, legacy_root=None, *, all_accounts=False):
     if not re.fullmatch(r"[a-f0-9]{12}", batch_id):
         raise HTTPException(404, "Benchmark not found.")
-    for output in benchmark_outputs(root, owner, legacy_root):
+    for output in benchmark_outputs(root, owner, legacy_root, all_accounts=all_accounts):
         path = output / "benchmarks" / batch_id
         if path.is_dir():
             return path, output
@@ -153,15 +179,14 @@ def execute_job(path, deck, args, state):
 
     def on_run(row):
         state["completed"] += 1
-        state["message"] = f"{row['approach']} · {row['status']}"
+        outcome = row["status"].replace("_", " ")
+        state.update(message=f"{row['approach']} · {outcome}", retry_at=None)
         with JOB_LOCK:
             write_json(path / "job.json", state)
 
-    def on_rate_limit_wait(provider, delay):
-        label = provider.title()
-        state["message"] = (f"{label} rate limit reached. Retrying in {math.ceil(delay)} seconds."
-                            if delay is not None else f"Retrying {label}…")
+    def on_provider_wait(provider, delay, reason):
         with JOB_LOCK:
+            state.update(llm.provider_progress(provider, delay, reason))
             write_json(path / "job.json", state)
 
     try:
@@ -169,9 +194,15 @@ def execute_job(path, deck, args, state):
         with JOB_LOCK:
             write_json(path / "job.json", state)
         _, rows = run(args, benchmark_id=state["id"], source_name=state["source_name"],
-                      on_source=save_source, on_run=on_run, on_rate_limit_wait=on_rate_limit_wait)
-        failed = sum(row["status"] not in {"success", "fallback"} for row in rows)
-        state.update(status="finished", message=f"{len(rows)} results · {failed} failed")
+                      on_source=save_source, on_run=on_run, on_provider_wait=on_provider_wait)
+        blocked = sum(row["status"] == "provider_unavailable" for row in rows)
+        failed = sum(row["status"] == "failed" for row in rows)
+        parts = [f"{len(rows)} results"]
+        if blocked:
+            parts.append(f"{blocked} provider unavailable")
+        if failed:
+            parts.append(f"{failed} method errors")
+        state.update(status="finished", message=" · ".join(parts), retry_at=None)
     except (OSError, ValueError) as exc:
         state.update(status="failed", message=f"Could not read or benchmark those slides. {exc}")
     except Exception:
@@ -179,7 +210,10 @@ def execute_job(path, deck, args, state):
         state.update(status="failed", message="The benchmark stopped. Check the PowerPoint file and try again.")
     finally:
         try:
-            deck.unlink(missing_ok=True)
+            if state["status"] == "finished" and deck.suffix in REVIEW_FORMATS and deck.is_file():
+                deck.replace(path / f"original{deck.suffix}")
+            else:
+                deck.unlink(missing_ok=True)
         finally:
             with JOB_LOCK:
                 try:
@@ -224,7 +258,10 @@ def get_invite(db, authorization):
     """, (authorization[7:],)).fetchone()
     if invite is None:
         raise HTTPException(404, "Review link not found.")
-    return invite, json.loads(invite["manifest"]), json.loads(invite["sequence"])
+    manifest = json.loads(invite["manifest"])
+    if manifest.get("kind") == "pairs":
+        raise HTTPException(404, "Review link not found.")
+    return invite, manifest, json.loads(invite["sequence"])
 
 
 def source_snapshot(path, row):
@@ -239,21 +276,22 @@ def source_snapshot(path, row):
     raise HTTPException(400, "This saved run has no source slides for review. Run the deck from the evaluation page.")
 
 
-def restore_saved_slides(path, row, plan):
+def restore_saved_slides(path, row, plan, original=None):
     snapshot = path / "source.json"
     if snapshot.exists():
         plan = fixed_plan(plan, read_json(snapshot))
     pyramid = plan.get("pyramid")
-    if plan.get("slides") or not pyramid:
-        return plan
-    try:
-        source = source_snapshot(path, row)
-    except HTTPException as exc:
-        if exc.status_code != 400:
-            raise
-        return plan
-    visuals = source["visuals"]
-    return {**plan, "slides": make_slides(pyramid, source["units"], visuals), "visuals": visuals}
+    if not plan.get("slides") and pyramid:
+        try:
+            source = source_snapshot(path, row)
+        except HTTPException as exc:
+            if exc.status_code != 400:
+                raise
+        else:
+            plan = {**plan, "slides": make_slides(pyramid, source["units"], source["visuals"]),
+                    "visuals": source["visuals"]}
+    original = original or path / f'original{Path(row.get("source_name") or "").suffix.casefold()}'
+    return {**plan, "visuals": restore_visuals(plan.get("visuals") or [], original, row["slides"])}
 
 
 def questions(tree):
@@ -269,10 +307,10 @@ def count_questions(tree):
     return 1 + sum(count_questions(child) for child in tree.get("children", []))
 
 
-def review_manifest(root, owner, setup, legacy_root=None):
+def review_manifest(root, owner, setup, legacy_root=None, *, all_accounts=False):
     topics, tasks, methods, config = [], {}, None, None
     for topic in setup.topics:
-        path, _ = batch_path(root, owner, topic.benchmark_id, legacy_root)
+        path, output = batch_path(root, owner, topic.benchmark_id, legacy_root, all_accounts=all_accounts)
         state = batch_summary(path)
         if state["status"] != "finished":
             raise HTTPException(400, "Wait for the selected benchmark to finish.")
@@ -294,6 +332,8 @@ def review_manifest(root, owner, setup, legacy_root=None):
         source_snapshot(path, rows[0])
         item = topic.model_dump()
         item["slides"] = rows[0]["slides"]
+        if output.parent in {root, legacy_root} and re.fullmatch(r"[0-9]+", output.name):
+            item["benchmark_owner"] = int(output.name)
         topics.append(item)
         for row in complete:
             tasks[secrets.token_hex(8)] = {"topic": len(topics) - 1, "run": row["run_id"],
@@ -303,7 +343,7 @@ def review_manifest(root, owner, setup, legacy_root=None):
 
 def plan_for_task(root, owner, manifest, task, legacy_root=None):
     topic = manifest["topics"][task["topic"]]
-    path, output = batch_path(root, owner, topic["benchmark_id"], legacy_root)
+    path, output = batch_path(root, topic.get("benchmark_owner", owner), topic["benchmark_id"], legacy_root)
     result = read_json(output / f'{task["run"]}.json')
     return topic, result, path
 
@@ -346,11 +386,18 @@ def review_results(db, study_id, manifest):
     return {"title": manifest["title"], "model": manifest["model"], "results": results}
 
 
-def build_router(output_root, current_user, legacy_root=lambda: None):
+def build_router(output_root, current_user, legacy_root=lambda: None, uploads=lambda: None):
     router = APIRouter(prefix="/api/evaluation")
+
+    def user_batch(user, batch_id):
+        return batch_path(output_root(), user["id"], batch_id, legacy_root(),
+                          all_accounts=user.get("dev_admin", False))
 
     def review_store():
         return review_db(legacy_root() or output_root())
+
+    def pair_store():
+        return review_db(output_root() / "slide-reviews")
 
     @router.get("/config")
     def config(user=Depends(current_user)):
@@ -358,12 +405,29 @@ def build_router(output_root, current_user, legacy_root=lambda: None):
                      for name, settings in llm.PROVIDERS.items() if llm.providers_status()[name]]
         return {"providers": providers, "sample": SAMPLE.is_file(), "methods": list(APPROACHES)}
 
+    @router.post("/slide-count")
+    def slide_count(file: UploadFile = File(...), user=Depends(current_user)):
+        extension = Path(file.filename or "").suffix.casefold()
+        if extension not in REVIEW_FORMATS | {".docx"}:
+            raise HTTPException(400, "Choose a PowerPoint, PDF, or Word file.")
+        payload = file.file.read(MAX_UPLOAD + 1)
+        if not payload or len(payload) > MAX_UPLOAD:
+            raise HTTPException(400, "Choose a nonempty file under 30 MB.")
+        with tempfile.TemporaryDirectory(prefix="deckly-page-count-") as temporary:
+            path = Path(temporary) / ("upload" + extension)
+            path.write_bytes(payload)
+            try:
+                count = count_source_pages(path)
+            except (OSError, ValueError, KeyError, IndexError) as exc:
+                raise HTTPException(400, f"Could not read slide count. {exc}") from exc
+        return {"count": count}
+
     @router.get("/benchmarks")
     def benchmarks(user=Depends(current_user)):
         root = output_root()
         batches = []
         seen = set()
-        for base in benchmark_outputs(root, user["id"], legacy_root()):
+        for base in benchmark_outputs(root, user["id"], legacy_root(), all_accounts=user.get("dev_admin", False)):
             for path in (base / "benchmarks").glob("*"):
                 try:
                     if path.name not in seen:
@@ -419,7 +483,7 @@ def build_router(output_root, current_user, legacy_root=lambda: None):
 
     @router.get("/benchmarks/{batch_id}")
     def get_benchmark(batch_id: str, user=Depends(current_user)):
-        path, output = batch_path(output_root(), user["id"], batch_id, legacy_root())
+        path, output = user_batch(user, batch_id)
         state = batch_summary(path)
         report = path / "results.json"
         rows = read_json(report) if state["status"] == "finished" and report.exists() else []
@@ -436,7 +500,7 @@ def build_router(output_root, current_user, legacy_root=lambda: None):
 
     @router.get("/benchmarks/{batch_id}/results.csv")
     def benchmark_csv(batch_id: str, user=Depends(current_user)):
-        path, _ = batch_path(output_root(), user["id"], batch_id, legacy_root())
+        path, _ = user_batch(user, batch_id)
         report = path / "results.json"
         if not report.exists() or batch_summary(path)["status"] != "finished":
             raise HTTPException(404, "Benchmark report not found.")
@@ -446,7 +510,7 @@ def build_router(output_root, current_user, legacy_root=lambda: None):
                         headers={"Content-Disposition": f'attachment; filename="deckly-benchmark-{batch_id}.csv"'})
 
     def saved_benchmark_run(batch_id, run_id, user):
-        path, output = batch_path(output_root(), user["id"], batch_id, legacy_root())
+        path, output = user_batch(user, batch_id)
         rows = read_json(path / "results.json") if (path / "results.json").exists() else []
         row = next((item for item in rows if item["run_id"] == run_id and item["status"] in {"success", "fallback"}), None)
         if row is None:
@@ -484,7 +548,9 @@ def build_router(output_root, current_user, legacy_root=lambda: None):
         if job.get("status") == "failed":
             return job
         if report.exists():
-            return {"status": "finished", "rows": read_json(report)}
+            rows = read_json(report)
+            return {"status": "finished", "rows": rows,
+                    "current_layout": all(row.get("composition_revision") == COMPOSITION_REVISION for row in rows)}
         if job.get("status") == "running":
             return {"status": "interrupted", "message": "The server stopped during composition."}
         return {"status": "ready"}
@@ -501,16 +567,14 @@ def build_router(output_root, current_user, legacy_root=lambda: None):
                               retry_wait_limit=llm.rate_limit_wait_budget())
         job = folder / "job.json"
 
-        def record(status, message):
-            write_json(job, {"status": status, "message": message})
+        def record(status, message, **progress):
+            write_json(job, {"status": status, "message": message, **progress})
 
         def execute():
             try:
-                snapshot = path / "source.json"
-                result = fixed_plan(read_json(source), read_json(snapshot) if snapshot.exists() else None)
-                run_composition(result, folder, pin, on_wait=lambda name, delay: record(
-                    "running", f"{name.title()} rate limit. Retrying in {math.ceil(delay)} seconds."
-                    if delay is not None else "Retrying slide composition…"))
+                result = restore_saved_slides(path, row, read_json(source))
+                run_composition(result, folder, pin, on_wait=lambda name, delay, reason: record(
+                    "running", **llm.provider_progress(name, delay, reason)))
                 record("finished", "Slide composition complete.")
             except Exception:
                 LOGGER.exception("Slide composition failed for run %s", run_id)
@@ -563,11 +627,97 @@ def build_router(output_root, current_user, legacy_root=lambda: None):
                 "has_study_slides": bool(slides) and row["phase"] == "methods",
                 "lesson_slides": lesson_cards(scenes, include_notes=True), "visuals": plan.get("visuals", [])}
 
+    def pair_assets(user, batch_id, run_id, file):
+        path, output = user_batch(user, batch_id)
+        if batch_summary(path)["status"] != "finished":
+            raise HTTPException(409, "Wait for this benchmark to finish.")
+        if run_id:
+            _, _, row, folder = composition_files(batch_id, run_id, user)
+            report = folder / "results.json"
+            if not report.is_file():
+                raise HTTPException(400, "Benchmark the slide layouts before creating a review.")
+            entries = read_json(report)
+            if any(entry.get("composition_revision") != COMPOSITION_REVISION for entry in entries):
+                raise HTTPException(400, "Rerun the layout benchmark to generate slides with the updated composer.")
+            variants = []
+            for entry in entries:
+                method = entry["method"]
+                if method not in COMPOSITION_METHODS or entry["status"] != "success":
+                    continue
+                artifact = folder / f"{method}.pptx"
+                if entry.get("artifact") == artifact.name and artifact.is_file():
+                    variants.append((COMPOSITION_METHODS[method], artifact.read_bytes()))
+
+            def make_deck(variant):
+                return variant[1]
+        else:
+            groups = {}
+            for row in read_json(path / "results.json"):
+                source = output / f'{row.get("run_id")}.json'
+                if row["phase"] != "methods" or row["status"] != "success" or not source.is_file():
+                    continue
+                group = (row["repeat"], row.get("benchmark_provider"), row.get("benchmark_model"),
+                         row.get("benchmark_endpoint"), row.get("max_output_tokens"), row.get("source_sha256"),
+                         tuple(row["slides"]))
+                groups.setdefault(group, {}).setdefault(row["approach"], (row, source))
+            best = max(groups.values(), key=lambda group: (len(group), -next(iter(group.values()))[0]["repeat"]),
+                       default={})
+            if not best:
+                raise HTTPException(400, "This benchmark has no successful slide variants.")
+            row = next(iter(best.values()))[0]
+            variants = [(method, data) for method, data in best.items()]
+
+            def make_deck(variant):
+                result_row, source = variant[1]
+                plan = restore_saved_slides(path, result_row, read_json(source), original)
+                if not plan.get("slides"):
+                    raise ValueError("A saved run has no slides to export.")
+                return powerpoint_download(plan, "review.pptx").body
+
+        if len(variants) < 2:
+            raise HTTPException(400, "A slide review needs two successful variants from the same benchmark repeat or layout comparison.")
+        extension = Path(row["source_name"]).suffix.casefold()
+        if extension not in REVIEW_FORMATS:
+            raise HTTPException(400, "Choose a benchmark of PowerPoint slides or PDF pages.")
+        checksum = row.get("source_sha256")
+        if not checksum:
+            raise HTTPException(400, "This older benchmark lacks a source fingerprint. Rerun it to create a matched review.")
+        if file:
+            suffix = Path(file.filename or "").suffix.casefold()
+            payload = file.file.read(MAX_UPLOAD + 1)
+            if (suffix != extension or len(payload) > MAX_UPLOAD or hashlib.sha256(payload).hexdigest() != checksum):
+                raise HTTPException(400, "Choose the exact original file used in the benchmark.")
+            original = path / f"original{extension}"
+            temporary = path / f".original-{secrets.token_hex(8)}{extension}"
+            try:
+                temporary.write_bytes(payload)
+                temporary.replace(original)
+            finally:
+                temporary.unlink(missing_ok=True)
+        else:
+            candidates = [path / f"original{extension}", SAMPLE.parent / Path(row["source_name"]).name]
+            if user.get("dev_admin") and uploads() is not None:
+                candidates.extend(sorted(uploads().glob(f"*{extension}")))
+            original = next((candidate for candidate in candidates if candidate.is_file()
+                             and hashlib.sha256(candidate.read_bytes()).hexdigest() == checksum), None)
+            if original is None:
+                raise HTTPException(428, "This older benchmark did not retain the original. Attach the original file once.")
+        first, last = row["slides"]
+        return f'{Path(row["source_name"]).stem} · slides {first}–{last}', (first, last), original, variants, make_deck
+
+    register_pair_reviews(router, current_user=current_user, store=pair_store,
+                          assets_root=lambda: output_root() / "slide-reviews" / "previews",
+                          select_assets=pair_assets, get_study=get_study, write_json=write_json)
+
     @router.get("/reviews")
     def get_reviews(user=Depends(current_user)):
-        with review_store() as db:
-            rows = db.execute("SELECT * FROM review_studies WHERE owner=? ORDER BY created DESC", (user["id"],))
-            return {"studies": [{"id": row["id"], "title": json.loads(row["manifest"])["title"]} for row in rows]}
+        with review_store() as checklist, pair_store() as pairs:
+            rows = [row for db in (checklist, pairs)
+                    for row in db.execute("SELECT * FROM review_studies WHERE owner=?", (user["id"],))]
+        studies = [(row["id"], json.loads(row["manifest"]))
+                   for row in sorted(rows, key=lambda row: row["created"], reverse=True)]
+        return {"studies": [{"id": key, "title": manifest["title"], "kind": manifest.get("kind", "checklist")}
+                            for key, manifest in studies]}
 
     @router.post("/reviews", status_code=201)
     def create_review(setup: ReviewSetup, user=Depends(current_user)):
@@ -582,7 +732,7 @@ def build_router(output_root, current_user, legacy_root=lambda: None):
                                                for item in topic.concepts + topic.dependencies):
                 raise HTTPException(400, "Use a topic title and short, nonempty checklist items.")
         root = output_root()
-        manifest = review_manifest(root, user["id"], setup, legacy_root())
+        manifest = review_manifest(root, user["id"], setup, legacy_root(), all_accounts=user.get("dev_admin", False))
         study_id = secrets.token_hex(8)
         with review_store() as db, db:
             db.execute("INSERT INTO review_studies VALUES (?, ?, ?, ?)",
@@ -598,6 +748,8 @@ def build_router(output_root, current_user, legacy_root=lambda: None):
     def review_status(study_id: str, user=Depends(current_user)):
         with review_store() as db:
             row, manifest = get_study(db, study_id, user["id"])
+            if manifest.get("kind") == "pairs":
+                raise HTTPException(404, "Checklist review not found.")
             invites = db.execute("""
                 SELECT label, token, submitted,
                     (SELECT count(*) FROM review_ratings WHERE token=review_invites.token) AS completed
@@ -610,6 +762,8 @@ def build_router(output_root, current_user, legacy_root=lambda: None):
     def results(study_id: str, user=Depends(current_user)):
         with review_store() as db:
             _, manifest = get_study(db, study_id, user["id"])
+            if manifest.get("kind") == "pairs":
+                raise HTTPException(404, "Checklist review not found.")
             return review_results(db, study_id, manifest)
 
     @router.get("/reviews/{study_id}/results.csv")
