@@ -9,27 +9,36 @@
 <body data-page="result">
   <header class="hero compact">
     <div class="wrap">
-      <nav>
-        <a class="brand" href="index.html">DECKLY</a>
+      <nav aria-label="Main navigation">
+        <a class="brand" href="index.html">Deckly</a>
         <div class="nav-links">
-          <a href="index.html">Home</a>
-          <a href="result.html" aria-current="page">Results</a>
-          <a href="Engineering.html">Engineering</a>
-          <a href="Engineering.html?evaluation#compare">Evaluation</a>
+          <a id="create-deck-link" href="index.html">Create deck</a>
+          <a id="saved-decks-link" href="index.html#previous-uploads">Saved decks</a>
+          <a href="Engineering.html?evaluation#compare">Benchmarks &amp; reviews</a>
+          <details class="app-nav-tools">
+            <summary>Deck tools</summary>
+            <div class="app-nav-menu">
+              <a href="result.html" aria-current="page">Current deck</a>
+              <a href="Engineering.html">Run details</a>
+            </div>
+          </details>
         </div>
       </nav>
-      <div class="hero-title-row">
-        <h1>Your lecture, reimagined.</h1>
-      </div>
-      <a class="upload-again" href="index.html">Transform another deck</a>
+      <h1 id="study-deck-heading">Study deck</h1>
     </div>
   </header>
 
   <main class="wrap result-wrap">
     <p id="result-upload-status" class="badge" role="status" aria-live="polite" hidden></p>
+    <p id="result-billing" class="muted" hidden></p>
+    <details id="result-review-notes" hidden>
+      <summary></summary>
+      <ul></ul>
+    </details>
     <section id="result-empty" class="panel" hidden>
-      <p>No lecture to show yet.</p>
-      <a href="index.html">Transform a deck</a>
+      <p>Open a saved deck or create one to view its question pyramid and download the PowerPoint.</p>
+      <a href="index.html#previous-uploads">Browse saved decks</a>
+      <a href="index.html">Create a deck</a>
     </section>
 
     <details id="result-pyramid" class="result-pyramid" open hidden>
@@ -40,6 +49,7 @@
       <div class="slide-toolbar">
         <div id="slide-dots" class="slide-dots" aria-label="Choose a slide"></div>
         <a id="download-powerpoint" hidden download>Download PowerPoint</a>
+        <a id="open-run-details" hidden>Inspect this run</a>
       </div>
       <div class="slide-viewer">
         <button id="previous-slide" class="slide-nav-arrow previous" type="button" aria-label="Previous slide">&#8592;</button>
@@ -54,6 +64,6 @@
       </div>
     </section>
   </main>
-  <script src="app.js"></script>
+  <script src="app.js?v=pyramid-slides"></script>
 </body>
 </html>

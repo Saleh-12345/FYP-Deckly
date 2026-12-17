@@ -1,6 +1,7 @@
 """Compare Deckly methods on identical slides using one verified model."""
 import argparse
 import csv
+import getpass
 import hashlib
 import json
 import math
@@ -37,8 +38,8 @@ def save_run(output, result, record):
     return {"run_id": run_id, **record}
 
 
-def run_method(args, source, approach, timings, metadata, on_provider_wait):
-    stats = {"stage_seconds": dict(timings), "on_provider_wait": on_provider_wait}
+def run_method(args, source, approach, timings, metadata, on_provider_wait, cancel_event=None):
+    stats = {"stage_seconds": dict(timings), "on_provider_wait": on_provider_wait, "cancel_event": cancel_event}
     record = {**metadata, "approach": approach, "phase": "methods", "started_at": utc_now()}
     start = time.perf_counter() - timings["extraction"]
     result = None
@@ -51,16 +52,18 @@ def run_method(args, source, approach, timings, metadata, on_provider_wait):
             record["error"] = fallback
     except (llm.ProviderUnavailable, llm.ModelMismatch) as exc:
         record.update(status="provider_unavailable", error=str(exc))
+    except llm.RunCancelled as exc:
+        record.update(status="stopped", error=str(exc))
     except llm.LLMError as exc:
         record.update(status="failed", error=str(exc))
     metrics = result["meta"]["metrics"] if result is not None else summarize(stats, time.perf_counter() - start)
     return result, save_run(args.output, result, {**record, **metrics})
 
 
-def compare_planner(args, source, result, tree_run, planner, metadata, on_provider_wait):
+def compare_planner(args, source, result, tree_run, planner, metadata, on_provider_wait, cancel_event=None):
     record = {**metadata, "approach": tree_run["approach"], "phase": "planner_ab",
               "tree_run_id": tree_run["run_id"], "requested_planner": planner, "started_at": utc_now()}
-    stats = {"on_provider_wait": on_provider_wait}
+    stats = {"on_provider_wait": on_provider_wait, "cancel_event": cancel_event}
     start = time.perf_counter()
     variant = None
     try:
@@ -71,6 +74,8 @@ def compare_planner(args, source, result, tree_run, planner, metadata, on_provid
                       quality=score(variant, source))
     except (llm.ProviderUnavailable, llm.ModelMismatch) as exc:
         record.update(status="provider_unavailable", error=str(exc))
+    except llm.RunCancelled as exc:
+        record.update(status="stopped", error=str(exc))
     except llm.LLMError as exc:
         record.update(status="failed", error=str(exc))
     metrics = summarize(stats, sum(stats.get("stage_seconds", {}).values()))
@@ -103,7 +108,9 @@ def write_results_csv(stream, rows):
 def export(output, benchmark_id, rows):
     target = output / "benchmarks" / benchmark_id
     target.mkdir(parents=True, exist_ok=True)
-    (target / "results.json").write_text(json.dumps(rows, ensure_ascii=False, indent=2), encoding="utf-8")
+    checkpoint = target / f".results-{uuid.uuid4().hex}.json"
+    checkpoint.write_text(json.dumps(rows, ensure_ascii=False, indent=2), encoding="utf-8")
+    checkpoint.replace(target / "results.json")
     with (target / "results.csv").open("w", newline="", encoding="utf-8") as stream:
         write_results_csv(stream, rows)
     summary = []
@@ -136,7 +143,8 @@ def export(output, benchmark_id, rows):
     return target
 
 
-def run(args, *, benchmark_id=None, source_name=None, on_source=None, on_run=None, on_provider_wait=None):
+def run(args, *, benchmark_id=None, source_name=None, on_source=None, on_run=None, on_provider_wait=None,
+        should_stop=None, cancel_event=None):
     stats = {}
     with measure(stats, "extraction"):
         source = extract(args.deck, with_visuals=True, slide_range=args.slides)
@@ -159,29 +167,41 @@ def run(args, *, benchmark_id=None, source_name=None, on_source=None, on_run=Non
     tree = None
     if on_source:
         on_source(source)
+    if should_stop and should_stop():
+        raise BenchmarkStopped()
     config = llm.PinnedModel(args.provider, args.model, args.endpoint, args.timeout,
-                             args.max_output_tokens, args.retry_wait_limit)
+                             args.max_output_tokens, args.retry_wait_limit, getattr(args, "paid_approved", False),
+                             billing_directory=args.output)
     with llm.use_pinned_model(config):
         for repeat in range(args.repeats):
             offset = repeat % len(args.methods)
             for method in args.methods[offset:] + args.methods[:offset]:
+                if should_stop and should_stop():
+                    raise BenchmarkStopped()
                 result, row = run_method(args, source, method, stats["stage_seconds"],
-                                         {**metadata, "repeat": repeat + 1}, on_provider_wait)
+                                         {**metadata, "repeat": repeat + 1}, on_provider_wait, cancel_event)
                 rows.append(row)
+                export(args.output, benchmark_id, rows)
                 if on_run:
                     on_run(row)
                 print(f"{method} #{repeat + 1}: {row['status']} · {row['total_seconds']:.3f} s elapsed · "
                       f"{row['request_count']} attempts", flush=True)
                 if tree is None and result is not None and method != "local":
                     tree = result, row
-            export(args.output, benchmark_id, rows)
         if args.planner_ab and tree:
             for planner in ("local", "llm"):
-                row = compare_planner(args, source, *tree, planner, metadata, on_provider_wait)
+                if should_stop and should_stop():
+                    raise BenchmarkStopped()
+                row = compare_planner(args, source, *tree, planner, metadata, on_provider_wait, cancel_event)
                 rows.append(row)
+                export(args.output, benchmark_id, rows)
                 if on_run:
                     on_run(row)
     return export(args.output, benchmark_id, rows), rows
+
+
+class BenchmarkStopped(Exception):
+    """Cooperative stop requested between benchmark stages."""
 
 
 def slide_range(value):
@@ -216,10 +236,20 @@ def main():
         parser.error("Retry wait limit must be finite and nonnegative.")
     if args.model in {"openrouter/free", "openrouter/auto"}:
         parser.error("Select an explicit model ID for the comparison.")
-    if (args.provider == "openrouter") != bool(args.endpoint):
+    if (args.provider in {"openrouter", llm.PAID_OPENROUTER}) != bool(args.endpoint):
         parser.error("Specify an endpoint slug for OpenRouter only.")
+    if args.provider == "openrouter" and not args.model.endswith(":free"):
+        parser.error("Use openrouter_paid for paid DeepSeek.")
     if set(args.methods) != {"local"} and not llm.providers_status()[args.provider]:
         parser.error(f"No API key configured for {args.provider}.")
+    if args.provider == llm.PAID_OPENROUTER and set(args.methods) != {"local"}:
+        if not llm.is_paid_deepseek(args.model):
+            parser.error("Enter an explicit paid DeepSeek model ID.")
+        try:
+            llm.require_paid_approval(getpass.getpass("Approve paid DeepSeek: "))
+        except llm.PaidApprovalRequired as exc:
+            parser.error(str(exc))
+        args.paid_approved = True
     try:
         target, rows = run(args)
     except (OSError, ValueError) as exc:

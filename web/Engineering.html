@@ -4,81 +4,69 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="referrer" content="same-origin">
-  <title>Engineering · DECKLY</title>
+  <title>Run details · DECKLY</title>
   <link rel="stylesheet" href="style.css">
 </head>
 <body data-page="engineering">
   <header class="hero compact">
     <div class="wrap">
-      <nav>
-       <h2 >DECKLY</h2>
+      <nav aria-label="Main navigation">
+        <a class="brand" href="index.html">Deckly</a>
         <div class="nav-links" id="engineering-links">
-          <a href="index.html">Home</a>
-          <a href="result.html">Results</a>
-          <a href="Engineering.html" aria-current="page">Engineering</a>
-          <a href="Engineering.html?evaluation#compare" id="evaluation-link">Evaluation</a>
+          <a id="create-deck-link" href="index.html">Create deck</a>
+          <a id="saved-decks-link" href="index.html#previous-uploads">Saved decks</a>
+          <a href="Engineering.html?evaluation#compare" id="evaluation-link">Benchmarks &amp; reviews</a>
+          <details class="app-nav-tools">
+            <summary>Deck tools</summary>
+            <div class="app-nav-menu">
+              <a href="result.html">Current deck</a>
+              <a href="Engineering.html" aria-current="page">Run details</a>
+            </div>
+          </details>
         </div>
       </nav>
-      <h1 id="engineering-heading">Engineering</h1>
-      <p id="engineering-description">Method, coverage and run details for your last deck.</p>
+      <h1 id="engineering-heading">Run details</h1>
+      <p id="engineering-description">Inspect the questions, source coverage, and model usage for a saved deck.</p>
     </div>
   </header>
 
   <main class="wrap stack" id="engineering-home">
-    <section id="previous-uploads" class="panel history-picker" aria-label="Open a previous transformed deck">
-      <div aria-hidden="true"></div>
-      <select id="history-select" aria-label="Select a previous deck"><option value="">Loading saved decks…</option></select>
-      <button id="show-history" type="button" disabled>Show breakdown</button>
-      <p id="history-status" class="muted" role="status" aria-live="polite"></p>
+    <section id="run-empty">
+      <p id="history-status" role="status">Open a saved deck and choose Inspect this run to see its details.</p>
+      <a href="index.html#previous-uploads">Browse saved decks</a>
     </section>
-    <section>
+    <section id="run-info" aria-labelledby="run-coverage-heading" hidden>
+      <h2 id="run-coverage-heading">Source coverage</h2>
+      <p id="summary" class="badge"></p>
+      <dl id="meta"></dl>
       <h2>Question pyramid</h2>
-      <p id="empty" class="muted">Select a transformed deck to open its question pyramid.</p>
-      <div id="run-info" hidden>
-        <div id="pyramid"></div>
-        <details id="generated-plan" hidden>
-          <summary>Slide plan</summary>
-          <pre id="generated-plan-text"></pre>
-        </details>
-        <details class="engineering-run-details">
-          <summary>Coverage and run details</summary>
-          <dl id="meta"></dl>
-          <p id="summary" class="badge"></p>
+      <div id="pyramid"></div>
+      <details id="generated-plan" hidden>
+        <summary>Slide plan</summary>
+        <pre id="generated-plan-text"></pre>
+      </details>
+      <details id="advanced-diagnostics" class="engineering-run-details">
+        <summary>Advanced diagnostics</summary>
+        <div id="details"></div>
+        <details>
+          <summary>Source unit IDs</summary>
           <div id="ledger" aria-label="Every slide unit and whether it was placed"></div>
-          <div id="details"></div>
         </details>
-      </div>
-    </section>
-    <section>
-      <h2>Method</h2>
-      <p class="muted">Used by the Home page. Saved in this browser.</p>
-      <fieldset id="methods">
-        <label><input type="radio" name="approach" value="single"> Single prompt <small>full source</small></label>
-        <label><input type="radio" name="approach" value="stepwise"> Stepwise <small>model grouping and hierarchy</small></label>
-        <label><input type="radio" name="approach" value="hybrid"> Title Hybrid <small>title and term grouping</small></label>
-        <label><input type="radio" name="approach" value="embedding"> Embedding Hybrid <small>semantic grouping</small></label>
-        <label><input type="radio" name="approach" value="retrieval"> Retrieval Hybrid <small>semantic grouping with source evidence</small></label>
-        <label><input type="radio" name="approach" value="chaptered"> Chaptered Hybrid <small>chapter trees with a shared opening</small></label>
-        <label><input type="radio" name="approach" value="local"> Local-only <small>zero model calls</small></label>
-      </fieldset>
-    </section>
-
-    <section>
-      <h2>Same-model comparison</h2>
-      <a href="Engineering.html?evaluation#compare">Compare question pyramids and plans</a>
-    </section>
-
-    <section>
-      <h2>Model providers</h2>
-      <p class="muted">Calls try each configured provider in order: OpenRouter, Gemini, Groq, Mistral, then OpenCode. Only providers with a key set are tried.</p>
-      <div id="providers" class="chips"><span class="muted">Checking…</span></div>
+        <details id="raw-run-metrics" hidden>
+          <summary>Raw timing and token metrics</summary>
+          <pre id="raw-run-metrics-json"></pre>
+        </details>
+        <h3>Configured model providers</h3>
+        <div id="providers" class="chips"></div>
+      </details>
     </section>
   </main>
   <main class="wrap evaluation" id="evaluation-workspace" hidden>
-    <nav class="evaluation-nav" aria-label="Evaluation">
-      <a href="#compare" aria-current="page">Compare plans</a>
-      <a href="#benchmarks">Run benchmark</a>
-      <a href="#reviews">Quality review</a>
+    <nav class="evaluation-nav" aria-label="Benchmark workflows">
+      <a href="#benchmarks">Slides to plan</a>
+      <a href="#plan-to-slides">Plan to slides</a>
+      <a href="#compare" aria-current="page">Compare runs</a>
+      <a href="#reviews">Reviews</a>
     </nav>
     <div id="evaluation-load-status" role="status">Loading evaluation…</div>
     <section id="evaluation-comparison" class="evaluation-panel" aria-label="Plan comparison" hidden>
@@ -86,11 +74,11 @@
       <select id="evaluation-report"></select>
       <div id="evaluation-pair-action" hidden></div>
       <p id="evaluation-report-status" role="status"></p>
+      <a id="evaluation-first-benchmark" href="#benchmarks" hidden>Run your first benchmark</a>
       <div id="comparison-views" class="comparison-controls" hidden>
         <div class="comparison-switch" role="group" aria-label="Comparison view">
           <button type="button" data-view="pyramid" aria-pressed="true">Question pyramids</button>
-          <button type="button" data-view="plan" aria-pressed="false">Slide plans</button>
-          <button type="button" data-view="composition" aria-pressed="false">Slide composition</button>
+          <button type="button" data-view="plan" aria-pressed="false">Rules preview</button>
           <button type="button" data-view="metrics" aria-pressed="false">Metrics</button>
         </div>
         <div id="comparison-pickers" class="comparison-pickers">
@@ -119,7 +107,7 @@
     </section>
     <div id="evaluation-benchmarks" hidden>
       <section class="panel evaluation-panel">
-        <h2>Run a same-model benchmark</h2>
+        <h2>Run a benchmark</h2>
         <p id="evaluation-run-help" class="muted" role="status" aria-live="polite"></p>
         <form id="evaluation-run-form" class="evaluation-form">
           <fieldset class="evaluation-fields">
@@ -130,7 +118,7 @@
               </select>
             </label>
             <label id="evaluation-upload" class="evaluation-upload">
-              <span class="evaluation-upload-button">Upload Slide</span>
+              <span class="evaluation-upload-button">Choose deck</span>
               <input name="file" type="file" accept=".ppt,.pptx,.pdf,.docx">
               <span id="evaluation-file-name" class="muted">No file selected</span>
             </label>
@@ -141,43 +129,103 @@
                 <option value="">Custom range</option>
               </select>
             </label>
-            <div class="evaluation-grid">
-              <label>First page/slide<input type="number" name="first_slide" min="1" value="1" required></label>
-              <label>Last page/slide<input type="number" name="last_slide" min="1" value="1" required></label>
-              <span id="evaluation-slide-count" class="muted" role="status" aria-live="polite"></span>
-            </div>
+            <div id="evaluation-slide-count" class="muted" role="status" aria-live="polite"></div>
+            <details id="evaluation-range">
+              <summary>Edit range</summary>
+              <div class="evaluation-grid">
+                <label>First slide or page<input type="number" name="first_slide" min="1" value="1" required></label>
+                <label>Last slide or page<input type="number" name="last_slide" min="1" value="1" required></label>
+              </div>
+            </details>
           </fieldset>
           <fieldset id="evaluation-methods">
             <legend>Methods</legend>
           </fieldset>
           <fieldset class="evaluation-fields">
-            <legend>Pinned model</legend>
+            <legend>Model for all selected methods</legend>
             <div class="evaluation-grid">
               <label>Provider<select name="provider"></select></label>
               <label>Model ID<input name="model" placeholder="gemini-3.5-flash-lite"></label>
             </div>
             <label id="evaluation-endpoint" hidden>OpenRouter endpoint<input name="endpoint"></label>
+            <label id="evaluation-paid-approval" hidden>Approval password
+              <input name="approval" type="password" autocomplete="off">
+            </label>
             <details>
-              <summary>Run settings</summary>
+              <summary>Advanced run settings</summary>
               <div class="evaluation-grid">
                 <label>Repeats<input name="repeats" type="number" min="1" max="3" value="1" required></label>
-                <label>Output token limit<input name="max_output_tokens" type="number" min="1" max="32000" value="1800" required></label>
+                <label>Output token limit<input name="max_output_tokens" type="number" min="1" max="32000" aria-describedby="evaluation-output-limit-help"></label>
               </div>
+              <p id="evaluation-output-limit-help" class="muted"></p>
               <label class="evaluation-inline"><input name="planner_ab" type="checkbox"> Compare local and model planners on the same tree</label>
             </details>
           </fieldset>
           <div class="evaluation-actions">
             <button type="submit" class="evaluation-primary">Run benchmark</button>
+            <button id="evaluation-stop-run" type="button" hidden>Stop run</button>
             <span id="evaluation-run-status" role="status"></span>
           </div>
           <progress id="evaluation-progress" hidden></progress>
         </form>
       </section>
     </div>
+    <div id="evaluation-composition" class="evaluation-panel" hidden>
+      <section class="panel evaluation-panel">
+        <h2>Benchmark plan to slides</h2>
+        <p id="composition-empty" hidden><a href="#benchmarks">Run a slides-to-plan benchmark</a> to get a plan to compare.</p>
+        <form id="composition-run-form" class="evaluation-form">
+          <fieldset class="evaluation-fields">
+            <legend>Input plans</legend>
+            <label>Source benchmark<select name="batch" required></select></label>
+            <div id="composition-plans" class="evaluation-grid"></div>
+            <p id="composition-model" class="muted"></p>
+          </fieldset>
+          <fieldset class="evaluation-fields">
+            <legend>Slide composition methods</legend>
+            <div id="composition-methods" class="evaluation-grid"></div>
+          </fieldset>
+          <p id="composition-combination-count" class="muted"></p>
+          <div class="evaluation-actions">
+            <button type="submit" class="evaluation-primary">Run benchmark</button>
+            <button id="composition-stop" type="button" hidden>Stop run</button>
+          </div>
+        </form>
+        <p id="composition-status" role="status"></p>
+        <progress id="composition-progress" aria-label="Slide benchmark progress" hidden></progress>
+      </section>
+      <section id="composition-results" class="panel evaluation-panel" hidden>
+        <h2>Slide benchmark results</h2>
+        <div class="evaluation-actions">
+          <label>Saved slide benchmark<select id="composition-history"></select></label>
+          <button id="composition-edit" type="button">Change plans or composers</button>
+        </div>
+        <div id="composition-report"></div>
+      </section>
+    </div>
     <div id="evaluation-reviews" hidden>
-      <p><a href="#compare">Choose a benchmark to create a blind slide review</a></p>
+      <section id="evaluation-blind-setup" class="evaluation-panel" aria-labelledby="blind-setup-heading">
+        <h2 id="blind-setup-heading">Create a blind slide review</h2>
+        <p>Reviewers compare finished slide decks and vote on curiosity, clarity, and study preference.</p>
+        <div class="evaluation-actions">
+          <label>Saved benchmark<select id="evaluation-blind-benchmark"></select></label>
+          <div id="evaluation-blind-action"></div>
+        </div>
+        <p id="evaluation-blind-empty" hidden><a href="#benchmarks">Run a benchmark</a> with at least two methods to create a review.</p>
+      </section>
+      <section class="evaluation-panel" id="evaluation-study-panel">
+        <h2>Review progress</h2>
+        <div class="evaluation-actions">
+          <label>Study<select id="evaluation-study"></select></label>
+          <button id="evaluation-refresh-study" type="button">Refresh</button>
+        </div>
+        <p id="evaluation-study-status" role="status"></p>
+        <div id="evaluation-invites"></div>
+        <div id="evaluation-quality-results"></div>
+      </section>
       <details class="panel evaluation-panel">
-        <summary>Create a checklist review</summary>
+        <summary>Advanced reviews</summary>
+        <h2>Create a checklist review</h2>
         <form id="evaluation-review-form" class="evaluation-form">
           <div class="evaluation-grid">
             <label>Study title<input name="title" placeholder="Shortest-path lecture plans" maxlength="100" required></label>
@@ -192,17 +240,17 @@
           <p id="evaluation-review-status" role="status"></p>
         </form>
       </details>
-      <section class="evaluation-panel" id="evaluation-study-panel">
-        <h2>Review progress</h2>
-        <div class="evaluation-actions">
-          <label>Study<select id="evaluation-study"></select></label>
-          <button id="evaluation-refresh-study" type="button">Refresh</button>
-        </div>
-        <p id="evaluation-study-status" role="status"></p>
-        <div id="evaluation-invites"></div>
-        <div id="evaluation-quality-results"></div>
-      </section>
     </div>
+    <dialog id="composition-paid-dialog" aria-labelledby="composition-paid-title">
+      <form method="dialog" class="evaluation-form">
+        <h2 id="composition-paid-title">Approve paid layout benchmark</h2>
+        <label>Approval password<input name="approval" type="password" autocomplete="off" required></label>
+        <div class="evaluation-actions">
+          <button type="submit" value="cancel" formnovalidate>Cancel</button>
+          <button type="submit" value="approve" class="evaluation-primary">Approve and benchmark</button>
+        </div>
+      </form>
+    </dialog>
   </main>
   <main class="wrap evaluation" id="pair-reviewer" hidden>
     <p id="pair-status" role="status"></p>
@@ -278,6 +326,6 @@
       </div>
     </section>
   </main>
-  <script src="app.js"></script>
+  <script src="app.js?v=pyramid"></script>
 </body>
 </html>

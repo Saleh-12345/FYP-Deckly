@@ -1,10 +1,12 @@
 """LLM calls with bounded retries, provider fallback and a disk cache."""
 import hashlib
 import json
+import logging
 import math
 import os
 import random
 import re
+import secrets
 import time
 from collections import deque
 from contextlib import contextmanager
@@ -16,9 +18,15 @@ from pathlib import Path
 
 import httpx
 
+from app.metrics import record_paid_attempt
+
 ROOT = Path(__file__).resolve().parent.parent
 CACHE_DIR = ROOT / "data" / "cache"
 PROMPTS_DIR = Path(__file__).resolve().parent / "prompts"
+PAID_OPENROUTER = "openrouter_paid"
+PAID_KEY_NAME = "OPENROUTER_PAID_API_KEY"
+PAID_MODEL_ID = "deepseek/deepseek-v4.1-flash-1214"
+PAID_DEFAULT_OUTPUT_TOKENS = 8000
 
 
 def _load_env():
@@ -30,7 +38,7 @@ def _load_env():
         if line and not line.startswith("#") and "=" in line:
             k, v = line.split("=", 1)
             v = v.strip().strip("\"'")
-            if v:
+            if v and k.strip() != PAID_KEY_NAME:
                 os.environ.setdefault(k.strip(), v)
 
 
@@ -41,6 +49,9 @@ _load_env()
 PROVIDERS = {
     "openrouter": {"key": "OPENROUTER_API_KEY", "model": ("OPENROUTER_MODEL", "openrouter/free"),
                    "url": "https://openrouter.ai/api/v1/chat/completions"},
+    PAID_OPENROUTER: {"key": PAID_KEY_NAME,
+                     "model": (None, PAID_MODEL_ID),
+                     "url": "https://openrouter.ai/api/v1/chat/completions"},
     "gemini": {"key": "GEMINI_API_KEY", "model": ("GEMINI_MODEL", "gemini-3.8-flash")},
     "groq": {"key": "GROQ_API_KEY", "model": ("GROQ_MODEL", "qwen/qwen3.8-27b"),
              "url": "https://api.groq.com/openai/v1/chat/completions"},
@@ -68,6 +79,14 @@ class ProviderUnavailable(LLMError):
     """The configured service could not execute the model request."""
 
 
+class PaidApprovalRequired(LLMError):
+    pass
+
+
+class RunCancelled(LLMError):
+    """The current multi-call run was stopped between provider requests."""
+
+
 class PromptTooLarge(LLMError):
     pass
 
@@ -88,6 +107,36 @@ class PinnedModel:
     timeout: float = 45
     max_output_tokens: int | None = None
     retry_wait_limit: float = DEFAULT_RATE_LIMIT_WAIT_SECONDS
+    paid_approved: bool = False
+    billing_directory: Path | None = None
+
+
+def require_paid_approval(password):
+    if not secrets.compare_digest(password.encode("utf-8"), b"approve"):
+        raise PaidApprovalRequired("Enter the approval password to run paid DeepSeek.")
+
+
+def is_paid_deepseek(model):
+    return model == PAID_MODEL_ID
+
+
+def provider_model(name):
+    if name == PAID_OPENROUTER:
+        return PAID_MODEL_ID
+    return os.getenv(*PROVIDERS[name]["model"])
+
+
+def provider_key(name):
+    key_name = PROVIDERS[name]["key"]
+    if name != PAID_OPENROUTER or key_name in os.environ:
+        return os.getenv(key_name, "").strip()
+    config = ROOT / ".env"
+    if config.is_file():
+        for line in config.read_text(encoding="utf-8").splitlines():
+            name, _, value = line.partition("=")
+            if name.strip() == key_name:
+                return value.strip().strip("\"'")
+    return ""
 
 
 def rate_limit_wait_budget():
@@ -109,7 +158,7 @@ def use_pinned_model(config):
 
 def _requested_model(name):
     pinned = PINNED.get()
-    return pinned.model if pinned else os.getenv(*PROVIDERS[name]["model"])
+    return pinned.model if pinned else provider_model(name)
 
 
 def _record_served_model(data, name, record):
@@ -133,7 +182,7 @@ def prompt_exceeds_budget(text):
 
 
 def providers_status():
-    return {name: bool(os.getenv(p["key"], "")) for name, p in PROVIDERS.items()}
+    return {name: bool(provider_key(name)) for name in PROVIDERS}
 
 
 def prompt(filename, **parts):
@@ -148,12 +197,17 @@ def prompt(filename, **parts):
 
 def _send(name, text, as_json, record):
     p = PROVIDERS[name]
-    key = os.getenv(p["key"], "")
+    key = provider_key(name)
     pinned = PINNED.get()
     model = _requested_model(name)
     timeout = pinned.timeout if pinned else 180
-    if name == "openrouter" and not pinned and not (model.endswith(":free") or model == "openrouter/free"):
-        raise ProviderUnavailable("OPENROUTER_MODEL must select a free model.")
+    if name == PAID_OPENROUTER:
+        if not pinned or not pinned.paid_approved:
+            raise PaidApprovalRequired("Paid DeepSeek requires approval for this run.")
+        if not is_paid_deepseek(model) or not pinned.endpoint:
+            raise ProviderUnavailable("Pin a paid DeepSeek model and an OpenRouter endpoint.")
+    elif name == "openrouter" and not (model.endswith(":free") or model == "openrouter/free"):
+        raise ProviderUnavailable("Choose the paid DeepSeek provider to run a paid OpenRouter model.")
     if name == "gemini":
         cfg = {"temperature": 0, "maxOutputTokens": (pinned.max_output_tokens if pinned else None) or 32000}
         if as_json:
@@ -182,12 +236,17 @@ def _send(name, text, as_json, record):
                       if not part.get("thought"))
         return out, data.get("usageMetadata", {}).get("totalTokenCount", 0)
     body = {"model": model, "messages": [{"role": "user", "content": text}], "temperature": 0}
-    default_limit = 4000 if name == "groq" else 8000
+    default_limit = {"groq": 4000, PAID_OPENROUTER: PAID_DEFAULT_OUTPUT_TOKENS}.get(name, 8000)
     body["max_completion_tokens" if name == "groq" else "max_tokens"] = (
         (pinned.max_output_tokens if pinned else None) or default_limit
     )
-    if name == "openrouter":
-        body["reasoning"] = {"effort": "low"}
+    if name in {"openrouter", PAID_OPENROUTER}:
+        # DeepSeek's native API supports disabling thinking. Other hosts for the
+        # same snapshot can have different reasoning controls.
+        effort = "none" if name == PAID_OPENROUTER and pinned.endpoint.casefold() == "deepseek" else "low"
+        body["reasoning"] = {"effort": effort}
+        record["requested_reasoning_effort"] = effort
+        body["usage"] = {"include": True}
         if pinned:
             body["provider"] = {"only": [pinned.endpoint], "allow_fallbacks": False}
     if as_json:
@@ -244,6 +303,18 @@ def _call(name, text, as_json):
         result = _send(name, text, as_json, record)
         if (record.get("finish_reason") or "").lower() in {"length", "max_tokens"}:
             record["status"] = "truncated"
+            if name == PAID_OPENROUTER:
+                output = record.get("output_tokens")
+                reasoning = record.get("reasoning_tokens")
+                usage = f" Used {output:,} output tokens" if isinstance(output, int) else ""
+                if usage and isinstance(reasoning, int):
+                    usage += f", including {reasoning:,} for reasoning"
+                if usage:
+                    usage += "."
+                raise TruncatedOutput(
+                    "DeepSeek ran out of output tokens before finishing." + usage
+                    + " Increase the output token limit or benchmark fewer slides."
+                )
             raise TruncatedOutput("Model output reached its token limit.")
         record["status"] = "success" if result[0].strip() else "empty_response"
         return result
@@ -263,10 +334,22 @@ def _call(name, text, as_json):
     finally:
         ended = time.perf_counter()
         record["seconds"] = round(ended - started, 4)
+        pin = PINNED.get()
+        if name == PAID_OPENROUTER and pin and pin.billing_directory:
+            try:
+                record_paid_attempt(pin.billing_directory, record)
+            except OSError:
+                logging.getLogger(__name__).exception("Could not save a paid provider receipt")
         if stats is not None:
             stats.setdefault("requests", []).append(record)
             if "_timeline" in stats:
                 stats["_timeline"].append((started, ended, record))
+            notify = stats.get("on_provider_attempt")
+            if notify:
+                try:
+                    notify(record)
+                except Exception:
+                    pass
 
 
 def _retry_after(response, error):
@@ -306,7 +389,10 @@ def _wait_before_retry(delay, reason, provider):
     if on_rate_limit:
         on_rate_limit(provider, delay)
     started = time.perf_counter()
-    time.sleep(delay)
+    cancel_event = callbacks.get("cancel_event")
+    cancelled = cancel_event.wait(delay) if cancel_event else False
+    if not cancel_event:
+        time.sleep(delay)
     ended = time.perf_counter()
     elapsed = ended - started
     if stats is not None:
@@ -322,6 +408,8 @@ def _wait_before_retry(delay, reason, provider):
         notify(provider, None, reason)
     if on_rate_limit:
         on_rate_limit(provider, None)
+    if cancelled:
+        raise RunCancelled("Stopped by user.")
     return max(elapsed, delay)
 
 
@@ -350,8 +438,7 @@ def _try_providers(text, lane, as_json, skip=()):
     remaining_wait = budget - sum(max(wait["seconds"], wait.get("requested_seconds", 0))
                                   for wait in stats.get("retry_waits", [])
                                   if wait["reason"] in PROVIDER_RETRY_REASONS)
-    configured = [name for name in ([pinned.provider] if pinned else LANES[lane])
-                  if os.getenv(PROVIDERS[name]["key"], "")]
+    configured = [name for name in ([pinned.provider] if pinned else LANES[lane]) if provider_key(name)]
     if not configured:
         keys = ", ".join(p["key"] for p in PROVIDERS.values())
         raise ProviderUnavailable("No API keys found. Set a provider key in .env (" + keys + ") and restart the app.")
@@ -361,9 +448,14 @@ def _try_providers(text, lane, as_json, skip=()):
     fast_pass = len(available) > 1
     queue = deque((name, not fast_pass) for name in available)
     while queue:
+        cancel_event = stats.get("cancel_event")
+        if cancel_event and cancel_event.is_set():
+            raise RunCancelled("Stopped by user.")
         provider, allow_wait = queue.popleft()
         attempts = retries = 0
         while attempts < TRIES:
+            if cancel_event and cancel_event.is_set():
+                raise RunCancelled("Stopped by user.")
             delay = None
             try:
                 out, tokens = _call(provider, text, as_json)
@@ -489,7 +581,7 @@ def ask_text(text, lane="deck", stats=None):
     return out
 
 
-def ask_json(text, lane="deck", stats=None, validate=None):
+def ask_json(text, lane="deck", stats=None, validate=None, *, validation_feedback=None):
     # Groq's JSON-object mode requires the literal word "json" in the prompt.
     if "json" not in text.lower():
         text = text.rstrip() + "\n\nReturn valid json only."
@@ -502,10 +594,11 @@ def ask_json(text, lane="deck", stats=None, validate=None):
             _note(stats, "cache", 0)
             return obj
     skip = set()
+    request_text = text
     for _ in range(2):  # if a model returns broken JSON, try once more on a different provider
         context = ACTIVE_STATS.set(stats)
         try:
-            out, tokens, name = _try_providers(text, lane, True, skip)
+            out, tokens, name = _try_providers(request_text, lane, True, skip)
         finally:
             ACTIVE_STATS.reset(context)
         _note(stats, name, tokens)
@@ -515,6 +608,9 @@ def ask_json(text, lane="deck", stats=None, validate=None):
             return obj
         if stats is not None and stats.get("requests"):
             stats["requests"][-1]["status"] = "invalid_output"
+        if validation_feedback:
+            reason = (validation_feedback() if obj is not None else "") or "Return one valid JSON object."
+            request_text = text + f"\n\nCorrect the previous response before returning the complete JSON. {reason}"
         if not PINNED.get():
             skip.add(name)
     raise LLMError("The model did not return the requested JSON structure.")

@@ -147,8 +147,11 @@ def register_pair_reviews(router, *, current_user, store, assets_root, select_as
 
     @router.post("/benchmarks/{batch_id}/pair-review", status_code=202)
     def create(batch_id: str, run_id: str = Form(default=""), file: UploadFile | None = File(None),
-               user=Depends(current_user)):
-        title, slide_range, original, variants, make_deck = select_assets(user, batch_id, run_id, file)
+               execution: str = Form(default=""), user=Depends(current_user)):
+        args = (user, batch_id, run_id, file)
+        title, slide_range, original, variants, make_deck = (
+            select_assets(*args, execution) if execution else select_assets(*args)
+        )
         office = shutil.which("soffice") or shutil.which("libreoffice")
         poppler = shutil.which("pdftoppm")
         if not office or not poppler:

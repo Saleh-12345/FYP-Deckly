@@ -90,6 +90,12 @@ For automatic reload during development, add `--reload --reload-dir app --reload
 
 ## API keys
 
+### Paid DeepSeek through OpenRouter
+
+Paste a separate OpenRouter key into `OPENROUTER_PAID_API_KEY` in the server’s `.env` file, then reload the page. Paid DeepSeek runs are fixed to `deepseek/deepseek-v4.1-flash-1214`. Create deck uses DeepSeek’s endpoint. Benchmarks let you pin an explicit OpenRouter endpoint.
+
+Choose **OpenRouter · paid DeepSeek** and enter the approval password `approve` each time you submit an upload, benchmark batch, or layout benchmark. A batch approval covers the selected methods, repeats, and any planner comparison in that submission. The CLI prompts for the same password. Deckly records OpenRouter’s reported request charges in USD and PKR at 275 PKR/USD, including charges returned for attempts with invalid or truncated output. If any attempt has no reported charge, the UI labels the amount as a subtotal or unavailable.
+
 At least one provider key is required. Google Gemini is the recommended starting key:
 
 | Provider | API key page | Purpose |
@@ -121,17 +127,11 @@ Free provider limits and model availability change. DECKLY uses cached responses
 
 1. Open <http://localhost:8000>.
 2. Choose or drag a `.ppt`, `.pptx`, `.pdf`, or `.docx` file onto the upload area.
-3. The Home page defaults to **Title Hybrid** and lets you select another method. The Engineering evaluation tools remain available to compare methods.
-4. Click **Transform**.
-5. Review the generated study slides on the Results page.
-6. Open **Engineering** to inspect:
-   - source and coverage details,
-   - formulas or terms that were not retained exactly,
-   - question pyramid,
-   - provider and timing information,
-   - a ledger showing which source units were included.
+3. **Create deck** uses **Title Hybrid** by default. Open **Generation method** to choose another method.
+4. Click **Create study deck** to open the question pyramid and PowerPoint preview.
+5. Use **Saved decks** to reopen an existing deck. From a study deck, choose **Inspect this run** for source coverage, model, and timing. Open **Advanced diagnostics** for the source IDs and raw metrics.
 
-Long decks can take a minute or more. Original uploads are stored in `data/uploads/`; main results are stored in `data/outputs/`. **Previous Uploads** lists only the Title Hybrid result for each upload. New benchmarks use `data/evaluation/`. Existing benchmarks and review records remain readable under `data/outputs/`.
+Long decks can take a minute or more. Original uploads are stored in `data/uploads/`; main results are stored in `data/outputs/`. **Saved decks** lists only the Title Hybrid result for each upload. New benchmarks use `data/evaluation/`. Existing benchmarks and review records remain readable under `data/outputs/`.
 
 Git tracks `data/uploads/`, `data/outputs/`, and `data/evaluation/` so their contents can be shared with repository collaborators: commit and push new files, then collaborators can pull them. This is not automatic live sync. Uploads and generated results may contain source material, so only commit them if everyone with repository access should see them. The account/session database (`data/app.db`) and cache remain local and are not tracked.
 
@@ -234,19 +234,19 @@ The [mid-defense pilot](docs/mid-defense-pilot.md) includes the preparation comm
 
 Build the editable CS mid-defense presentation and worked examples with `.venv/bin/python -m evaluation.defense_deck`. The packet uses saved benchmark results and labels provider failures. It keeps the edited worked lessons separate from automatic study exports.
 
-In **Compare plans → Slide composition**, select a saved run and compare Linear export, Rules, Single prompt, Hybrid, and Teaching briefs. All five use one slide per source page plus a question-led opening when the saved plan has one. Linear export follows source order. The other methods follow the saved question sequence and select the visible evidence for each page. Teaching briefs asks for a cited takeaway and supporting facts. If the selection cannot fit, the composer uses the rules selection. The benchmark uses one pinned model for the model methods and reports editable PowerPoints, applied briefs, and rule repairs.
+In **Benchmarks & reviews → Plan to slides**, choose the saved question pyramids and slide composers to compare. Linear export and Rules are local baselines. Single Prompt, Hybrid, and Teaching Narrative use the pinned model to write a sequence of slides with editable titles and teaching blocks. The model uses the question pyramid to build one recurring situation. Child questions become discoveries that change the opening decision, and the last part returns to that decision with an answer. The benchmark tracks the question links and whether the model marked a payoff. Short evidence stays on the projected slides. Fuller reasoning and source text go in speaker notes. The model can combine sections, vary teaching formats, and omit images. Teaching Narrative favors decisions, reveals, and transfer examples. The benchmark records model calls, cost, authored slides, citation coverage, render overflow, and teaching moves. Use blind review to measure engagement.
 
 To compare chaptering against its closest baseline, run the same full slide range with `--methods hybrid chaptered`. Chapters run one at a time by default. Set `DECKLY_CHAPTER_WORKERS=2` for a separate parallel run when the provider's quota allows it. Record the worker count with the results. With parallel chapters, adjusted latency excludes time when every active chapter was blocked on provider waits or failed requests. Provider attempt and wait totals can overlap across chapters.
 
-The default PowerPoint download uses Rules. The composer uses source headings, keeps diagrams on the same page as their explanation, and puts dense details and complete pseudocode in speaker notes. PowerPoint compatibility graphics can preserve equations and diagrams that the text extractor cannot read. LibreOffice converts embedded Windows metafiles to PNG for slide previews. The comparison reports visible-source coverage, coverage including notes, image retention, latency, and token usage.
+New study decks default to model authored slides when a model is selected. Local-only and older saved decks use Rules. The composer uses source headings, keeps diagrams on the same page as their explanation, and puts dense details and complete pseudocode in speaker notes. PowerPoint compatibility graphics can preserve equations and diagrams that the text extractor cannot read. LibreOffice converts embedded Windows metafiles to PNG for slide previews. The comparison reports visible-source coverage, coverage including notes, image retention, latency, and token usage.
 
-Open **Engineering → Evaluation → Compare plans** to put two runs from the same benchmark side by side. The question pyramids appear first, with controls for the full slide plans and metrics. **Run benchmark** lets you upload a supported file or select an APSP sample section, then choose the methods and an explicit model. For DOCX, use range 1–1; PDF ranges refer to pages. Older saved runs keep their original questions.
+Open **Benchmarks & reviews → Compare runs** to put two runs from the same benchmark side by side. The question pyramids appear first, with controls for the full slide plans and metrics. **Run benchmark** lets you upload a supported file or select an APSP sample section, then choose the methods and an explicit model. Deckly detects the full slide or page range. Choose **Edit range** to benchmark a section. Word documents are processed as one document. Older saved runs keep their original questions.
 
-In **Evaluation → Compare plans**, select a finished benchmark and click **Create blind slide review**. This uses successful methods from one repeat, exported with the default slide composer. To compare layout methods on a fixed plan, use **Create blind layout review** under **Slide composition** after benchmarking the layouts. Slide previews require LibreOffice and Poppler’s `pdftoppm` on the server. Older benchmarks may ask for the exact original PowerPoint or PDF once.
+Under **Benchmarks & reviews → Reviews**, choose a finished benchmark and click **Create review**. **Compare runs** also offers a shortcut for the selected benchmark. This uses successful methods from one repeat, exported with the default slide composer. To compare layout methods on a fixed plan, use **Create blind layout review** under **Plan to slides** after benchmarking the composers. Slide previews require LibreOffice and Poppler’s `pdftoppm` on the server. Older benchmarks may ask for the exact original PowerPoint or PDF once.
 
-Copy the share link from **Quality review**. It works without an account on any device that can reach the Deckly server. The first comparison pairs the original with a variant. Up to two variant-versus-variant comparisons follow. The review randomizes A/B placement and rotates the matchups across reviewers. Reviewers browse the rendered slides and pick A, B, or a tie for curiosity, clarity, and study preference. These votes measure perceived quality. The study owner can see totals and export a CSV as reviews finish.
+Copy the share link from **Reviews**. It works without an account on any device that can reach the Deckly server. The first comparison pairs the original with a variant. Up to two variant-versus-variant comparisons follow. The review randomizes A/B placement and rotates the matchups across reviewers. Reviewers browse the rendered slides and pick A, B, or a tie for curiosity, clarity, and study preference. These votes measure perceived quality. The study owner can see totals and export a CSV as reviews finish.
 
-The **Create a checklist review** form under **Quality review** supports topics with required concepts and learning dependencies. It gives each reviewer a separate link and unlocks its results once all invited reviewers submit.
+The checklist form under **Reviews → Advanced reviews** supports topics with required concepts and learning dependencies. It gives each reviewer a separate link and unlocks its results once all invited reviewers submit.
 
 Install the project requirements. The embedding methods load MiniLM through FastEmbed on first use and cache its model files in `data/cache/embeddings`.
 

@@ -11,17 +11,23 @@
 <body data-page="home">
   <header class="hero">
     <div class="wrap">
-      <nav>
-        <h2>DECKLY</h2>
+      <nav aria-label="Main navigation">
+        <a class="brand" href="index.html">Deckly</a>
         <div class="nav-links">
-          <a href="index.html" aria-current="page">Home</a>
-          <a href="result.html">Results</a>
-          <a href="Engineering.html">Engineering</a>
-          <a href="Engineering.html?evaluation#compare">Evaluation</a>
+          <a id="create-deck-link" href="index.html" aria-current="page">Create deck</a>
+          <a id="saved-decks-link" href="index.html#previous-uploads">Saved decks</a>
+          <a href="Engineering.html?evaluation#compare">Benchmarks &amp; reviews</a>
+          <details class="app-nav-tools">
+            <summary>Deck tools</summary>
+            <div class="app-nav-menu">
+              <a href="result.html">Current deck</a>
+              <a href="Engineering.html">Run details</a>
+            </div>
+          </details>
         </div>
       </nav>
-      <h1>Maximize learning with DECKLY!</h1>
-      <p>Trust us. Upload your lecture slides to make them more engaging without dropping any topics.</p>
+      <h1>Create a study deck</h1>
+      <p>Upload lecture material to get a question pyramid and a PowerPoint you can review and download.</p>
     </div>
   </header>
 
@@ -30,32 +36,56 @@
       <label id="drop" for="file">
         <input id="file" type="file" accept=".ppt,.pptx,.pdf,.docx" required>
         <strong id="drop-title">Upload a file</strong>
-        <span id="drop-hint">or drag it here</span>
+        <span id="drop-hint">Drag or choose a PowerPoint, PDF, or Word file</span>
       </label>
-      <fieldset id="home-methods" aria-describedby="home-method-help">
-        <legend>Generation method</legend>
-        <p id="home-method-help" class="muted">Choose how Deckly builds the question pyramid.</p>
-        <label><input type="radio" name="approach" value="single"> Single prompt</label>
-        <label><input type="radio" name="approach" value="stepwise"> Stepwise</label>
-        <label><input type="radio" name="approach" value="hybrid"> Title Hybrid</label>
-        <label><input type="radio" name="approach" value="embedding"> Embedding Hybrid</label>
-        <label><input type="radio" name="approach" value="retrieval"> Retrieval Hybrid</label>
-        <label><input type="radio" name="approach" value="chaptered"> Chaptered Hybrid</label>
-        <label><input type="radio" name="approach" value="local"> Local-only</label>
-      </fieldset>
-      <button id="run" type="submit">Transform</button>
+      <button id="run" type="submit">Create study deck</button>
       <p id="status" role="status" aria-live="polite"></p>
+      <details class="generation-options">
+        <summary id="generation-summary">Generation method · Title Hybrid</summary>
+        <fieldset id="home-methods" aria-describedby="home-method-help">
+          <legend>Generation method</legend>
+          <p id="home-method-help" class="muted">Choose how Deckly builds the question pyramid.</p>
+          <label><input type="radio" name="approach" value="single"> Single prompt</label>
+          <label><input type="radio" name="approach" value="stepwise"> Stepwise</label>
+          <label><input type="radio" name="approach" value="hybrid"> Title Hybrid</label>
+          <label><input type="radio" name="approach" value="embedding"> Embedding Hybrid</label>
+          <label><input type="radio" name="approach" value="retrieval"> Retrieval Hybrid</label>
+          <label><input type="radio" name="approach" value="chaptered"> Chaptered Hybrid</label>
+          <label><input type="radio" name="approach" value="local"> Local-only</label>
+        </fieldset>
+        <div class="generation-provider">
+          <label>Slide composer
+            <select id="home-composer">
+              <option value="teaching">Model authored lesson</option>
+              <option value="rules">Rules</option>
+            </select>
+          </label>
+        </div>
+        <div class="generation-provider" hidden id="home-provider-options">
+          <label>Model provider
+            <select id="home-provider">
+              <option value="">Default providers</option>
+              <option value="openrouter_paid">OpenRouter · paid DeepSeek</option>
+            </select>
+          </label>
+          <label id="home-paid-approval" hidden>Approval password
+            <input id="home-approval" type="password" autocomplete="off">
+          </label>
+          <p id="home-paid-help" class="muted" hidden></p>
+        </div>
+      </details>
     </form>
-    <button id="toggle-history" type="button" aria-expanded="false" aria-controls="previous-uploads">Previous uploads</button>
-    <section id="previous-uploads" class="panel history-picker" aria-label="Previous uploads" hidden>
-      <select id="history-select">
+    <button id="toggle-history" type="button" aria-expanded="false" aria-controls="previous-uploads">Browse saved decks</button>
+    <section id="previous-uploads" class="panel history-picker" aria-labelledby="saved-decks-heading" hidden>
+      <h2 id="saved-decks-heading">Saved decks</h2>
+      <select id="history-select" aria-label="Select a saved deck">
         <option value="">Loading saved decks…</option>
       </select>
-      <button id="show-history" type="button" disabled>Show result</button>
+      <button id="show-history" type="button" disabled>Open study deck</button>
       <p id="history-status" class="muted" role="status" aria-live="polite"></p>
     </section>
   </main>
-  <script src="app.js"></script>
+  <script src="app.js?v=pyramid-slides"></script>
 </body>
 
 </html>

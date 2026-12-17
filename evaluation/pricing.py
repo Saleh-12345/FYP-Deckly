@@ -2,11 +2,12 @@
 
 from datetime import datetime, timezone
 
+from app.metrics import USD_TO_PKR
+
 # USD per million tokens, verified December 16, 2026.
 # https://api-docs.deepseek.com/quick_start/pricing/
 FLASH_OFF_PEAK = {"cache_hit": 0.003, "cache_miss": 0.15, "output": 0.60}
 FLASH_PEAK = {"cache_hit": 0.006, "cache_miss": 0.30, "output": 1.20}
-USD_TO_PKR = 275.0
 
 
 def deepseek_flash_estimate(row):

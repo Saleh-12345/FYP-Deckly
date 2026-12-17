@@ -1,6 +1,5 @@
 """Compose teaching layouts from a fixed question plan and its source material."""
 
-import json
 import re
 import textwrap
 from collections import defaultdict
@@ -8,15 +7,15 @@ from dataclasses import dataclass, replace
 from math import ceil
 from typing import Literal
 
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, Field
 
-from app import llm
 from app.metrics import measure
 from app.pipeline.slide_cards import make_slides, study_slides
+from app.slide_orchestration import MODES, orchestrate
 
 
 METHODS = {"linear": "Linear export", "rules": "Rules", "single": "Single prompt", "hybrid": "Hybrid",
-           "teaching": "Teaching briefs"}
+           "teaching": "Teaching narrative"}
 SOURCE_ID = re.compile(r"S(\d+)\.(\d+)")
 FORMULA = re.compile(r"[=∑∫√≤≥≠±×÷∂∇<>]|\b[OΘΩ]\s*\(")
 WORDS = re.compile(r"[^\W\d_]{3,}", re.UNICODE)
@@ -26,6 +25,8 @@ PROSE_CHARS_PER_SLIDE = 245
 BLOCKS_PER_SLIDE = 4
 CODE_LINES_PER_SLIDE = 6
 CODE = re.compile(r"^[ \t]*\d+[^\S\n]{2,}\S[^\n]*\n(?:[^\n]*\n)*?[ \t]*\d+[^\S\n]{2,}\S", re.MULTILINE)
+GENERIC_SETUP = re.compile(r"^(?:before the explanation, predict what causes|take a moment to consider)", re.I)
+BRIDGE_WORDS = {"what", "when", "where", "which", "this", "does", "the", "and", "how", "can", "are", "why"}
 ROLES = {
     "definition": ("Definition", re.compile(r"\b(?:definition|notation|what is)\b", re.I)),
     "example": ("Worked example", re.compile(r"\b(?:worked example|example|case study|walkthrough|dry run|in action)\b", re.I)),
@@ -47,17 +48,6 @@ class Direction(BaseModel):
     lead: str
     support: list[str] = Field(default_factory=list, max_length=4)
     headline: str = Field(default="", max_length=96)
-
-
-class Directions(BaseModel):
-    slides: list[Direction]
-
-
-class TeachingBrief(BaseModel):
-    section: str
-    mode: Literal["explanation", "comparison", "worked_example"]
-    takeaway: str
-    evidence: list[str] = Field(min_length=1, max_length=2)
 
 
 @dataclass(frozen=True)
@@ -112,6 +102,10 @@ def source_position(uid):
     return tuple(map(int, match.groups())) if match else (None, None)
 
 
+def _text_key(text):
+    return "".join(character for character in text.casefold() if character.isalnum())
+
+
 def excerpt(text, width=FACT_LIMIT):
     return textwrap.shorten(text, width=width, placeholder="…")
 
@@ -123,13 +117,20 @@ def _facts(card, section_id, source):
     for uid, text in source.items():
         if not text or text.startswith(("[Image", "[No readable", "[No extractable")):
             continue
+        lines = [line.strip() for line in text.splitlines() if line.strip()]
+        if (3 <= len(lines) <= 7 and re.match(r"^(?:min|max)\s*:", lines[0], re.I)
+                and any(re.match(r"^subject to\b", line, re.I) for line in lines[1:])):
+            model = "\n".join(" ".join(line.split()) for line in lines)
+            facts.append(Fact(f"{section_id}F{len(facts) + 1}", uid, model, "model"))
+            continue
         if CODE.search(text):
             for routine in _code_routines(text):
                 facts.extend(_code_facts(section_id, uid, routine, len(facts) + 1))
             continue
         for line in _related_lines(text):
             key = " ".join(line.casefold().split())
-            if key in unique or len(key) < 3 or (title_words and WORDS.findall(key) == title_words):
+            if (key in unique or len(key) < 3 or _text_key(line) == _text_key(card["title"])
+                    or (title_words and WORDS.findall(key) == title_words)):
                 continue
             if not WORDS.search(line) and (not FORMULA.search(line) or line in {"×", "÷"}):
                 continue
@@ -237,9 +238,11 @@ def _sections(result):
         section["title"] = title
         section["appendix"] |= bool(REFERENCE.search(title))
         section["images"] = list(section["images"].values())
-        ordered = dict(sorted(source.items(), key=lambda item: source_position(item[0])
-                              if SOURCE_ID.fullmatch(item[0]) else (0, 0)))
-        section["facts"] = [fact for fact in _facts(section, section["id"], ordered) if fact.source not in visuals]
+        ocr = {_text_key(image["ocr_text"]) for image in section["images"] if image.get("ocr_text")}
+        ordered = {uid: text for uid, text in sorted(source.items(), key=lambda item: (
+            source_position(item[0]) if SOURCE_ID.fullmatch(item[0]) else (0, 0)))
+            if uid not in visuals and _text_key(text) not in ocr}
+        section["facts"] = _facts(section, section["id"], ordered)
     return list(pages.values())
 
 
@@ -284,119 +287,6 @@ def _draft(section):
     layout = "columns" if len(chosen) >= 4 and not section["images"] else "focus"
     return Direction(section=section["id"], layout=layout, lead=lead.id if lead else "",
                      support=[fact.id for fact in chosen])
-
-
-def _model_directions(sections, drafts, method, stats):
-    payload = []
-    for section in sections:
-        draft = drafts[section["id"]]
-        facts = section["facts"]
-        if method == "hybrid":
-            suggested = {draft.lead, *draft.support}
-            # Send the rules selection and two alternatives, with shorter excerpts.
-            facts = [fact for fact in facts if fact.id in suggested] + [
-                fact for fact in sorted(facts, key=_strength, reverse=True) if fact.id not in suggested][:2]
-        payload.append({
-            "section": section["id"], "topic": section["title"],
-            "question": excerpt(section["original_question"], 170),
-            "facts": [[fact.id, excerpt(fact.text, 105 if method == "hybrid" else 230)] for fact in facts],
-            "images": [image["id"] for image in section["images"]],
-            **({"draft": [draft.layout, draft.lead, *draft.support]} if method == "hybrid" else {}),
-        })
-    prompt = llm.prompt("compose_slides.txt", MODE="Refine the draft array [layout, lead, ...support]." if method == "hybrid"
-                        else "Choose the layout and evidence from scratch.",
-                        SECTIONS=json.dumps(payload, ensure_ascii=False, separators=(",", ":")))
-    if llm.prompt_exceeds_budget(prompt):
-        raise llm.PromptTooLarge("The composition prompt exceeds the configured budget. Try Rules or Hybrid.")
-    allowed = {item["section"]: {fact[0] for fact in item["facts"]} for item in payload}
-
-    def valid(value):
-        try:
-            proposed = Directions.model_validate(value).slides
-        except ValidationError:
-            return False
-        return bool(proposed) and any(
-            direction.section in allowed and direction.lead in allowed[direction.section]
-            for direction in proposed
-        )
-
-    answer = Directions.model_validate(llm.ask_json(prompt, "small", stats, validate=valid))
-    directions = drafts.copy()
-    repaired = set(allowed)
-    for direction in answer.slides:
-        if direction.section not in repaired:
-            continue
-        ids = allowed[direction.section]
-        if direction.lead not in ids or any(uid not in ids for uid in direction.support):
-            continue
-        directions[direction.section] = direction
-        repaired.remove(direction.section)
-    return directions, len(repaired)
-
-
-def _brief_payload(section, draft):
-    facts = [fact for fact in section["facts"] if fact.kind != "code"]
-    suggested = {draft.lead, *draft.support}
-    priority = sorted(facts, key=lambda fact: (fact.id in suggested, _strength(fact)), reverse=True)
-    selected = {fact.id for fact in priority[:16]}
-    return {"section": section["id"], "topic": section["title"],
-            "question": excerpt(section["original_question"], 145),
-            "facts": [[fact.id, excerpt(fact.text, 190)] for fact in facts if fact.id in selected]}
-
-
-def _parse_briefs(value, payload, sections):
-    if not isinstance(value, dict) or not isinstance(value.get("briefs"), list):
-        return {}
-    allowed = {item["section"]: {fact[0] for fact in item["facts"]} for item in payload}
-    accepted = {}
-    for item in value["briefs"]:
-        try:
-            brief = TeachingBrief.model_validate(item)
-        except ValidationError:
-            continue
-        ids = [brief.takeaway, *brief.evidence]
-        if (brief.section in accepted or len(set(ids)) != len(ids)
-                or not set(ids) <= allowed.get(brief.section, set())):
-            continue
-        if brief.mode != "explanation" and len(brief.evidence) != 2:
-            continue
-        if brief.mode == "worked_example":
-            section = sections[brief.section]
-            facts = [fact.text for fact in section["facts"] if fact.id in ids]
-            signposted = ROLES["example"][1].search(section["title"]) or any(
-                ROLES["example"][1].search(fact.text) and len(fact.text.split()) < 9 for fact in section["facts"])
-            worked_numbers = re.search(r"\d+\s*[-+×÷*/]\s*\d+\s*=", " ".join(facts))
-            if not (signposted or worked_numbers):
-                continue
-        accepted[brief.section] = brief
-    return accepted
-
-
-def _model_teaching_briefs(sections, drafts, stats):
-    lookup = {section["id"]: section for section in sections}
-    payload = [_brief_payload(section, drafts[section["id"]]) for section in sections]
-
-    def request(batch):
-        prompt = llm.prompt("teaching_briefs.txt", SECTIONS=json.dumps(batch, ensure_ascii=False, separators=(",", ":")))
-        if llm.prompt_exceeds_budget(prompt):
-            if len(batch) == 1:
-                stats.setdefault("teaching_brief_error", "A teaching section exceeded the prompt budget.")
-                return {}
-            mid = len(batch) // 2
-            return {**request(batch[:mid]), **request(batch[mid:])}
-        try:
-            answer = llm.ask_json(prompt, "small", stats, validate=lambda value: bool(_parse_briefs(value, batch, lookup)))
-        except (llm.ProviderUnavailable, llm.ModelMismatch):
-            raise
-        except llm.LLMError as exc:
-            stats.setdefault("teaching_brief_error", str(exc))
-            return {}
-        return _parse_briefs(answer, batch, lookup)
-
-    briefs = {}
-    for start in range(0, len(payload), 4):
-        briefs.update(request(payload[start:start + 4]))
-    return briefs
 
 
 def _teaching_blocks(facts):
@@ -457,16 +347,18 @@ def _compact_facts(facts, selected_ids, *, linear=False, has_images=False):
     blocks = list(_teaching_blocks(facts))
     if not linear:
         priority = {uid: index for index, uid in enumerate(selected_ids)}
-        blocks.sort(key=lambda fact: (fact.kind != "code", not FORMULA.search(fact.text),
+        blocks.sort(key=lambda fact: (fact.kind not in {"code", "model"}, not (
+                                          fact.kind == "equation" and len(fact.text.split()) >= 4),
+                                      len(WORDS.findall(fact.text)) < 4,
                                       priority.get(fact.id, len(priority))))
     selected = []
     seen = set()
     words = chars = 0
     for fact in blocks:
-        normalized = "".join(character for character in fact.text.casefold() if character.isalnum())
+        normalized = _text_key(fact.text)
         if normalized in seen:
             continue
-        if fact.kind == "code":
+        if fact.kind in {"code", "model"}:
             if not selected:
                 selected.append(fact)
                 break
@@ -496,42 +388,132 @@ def _role(title, facts):
     return "explanation"
 
 
+def _slide_images(images):
+    """Keep the instructional crops when the same slide includes spreadsheet chrome."""
+    focused = []
+    for image in images:
+        text = image.get("ocr_text", "").casefold()
+        if "excel" in text and "clipboard" in text and "paste" in text:
+            continue
+        focused.append(image)
+    return focused or images
+
+
+def _corner_example(section):
+    values = []
+    column = None
+    for uid, text in section["source"].items():
+        matches = re.findall(r"(?m)^\s*Z\s*([A-Z])\s*=\s*(-?\d+(?:\.\d+)?)\s*$", text)
+        if "objective function" in text.casefold() and 3 <= len({name for name, _ in matches}) == len(matches) <= 6:
+            values = [(name, float(value), value) for name, value in matches]
+            column = uid
+            break
+    if not values or "corner" not in " ".join(section["source"].values()).casefold():
+        return None
+    objective = next(((uid, text.strip()) for uid, text in section["source"].items()
+                      if re.fullmatch(r"Z\s*=\s*[^\n]{3,90}", text.strip())), None)
+    if not objective:
+        return None
+    best = max(score for _, score, _ in values)
+    winners = [name for name, score, _ in values if score == best]
+    return {"values": [(name, value) for name, _, value in values], "winners": winners,
+            "formula": objective[1], "sources": [column, objective[0]]}
+
+
+def _question_adds_context(question, title):
+    keywords = lambda text: set(WORDS.findall(text.casefold())) - BRIDGE_WORDS
+    return bool(keywords(question) - keywords(title))
+
+
+def _merge_empty_dividers(sections):
+    by_page = {section["page"]: section for section in sections if section["page"] is not None}
+    kept = []
+    for section in sections:
+        if section["facts"] or section["images"] or section["page"] is None:
+            kept.append(section)
+            continue
+        page = section["page"]
+        neighbor = next((other for number in (page + 1, page - 1) if (other := by_page.get(number))
+                         and (other["facts"] or other["images"])
+                         and _text_key(other["title"]) == _text_key(section["title"])), None)
+        if neighbor:
+            neighbor.setdefault("divider_notes", {}).update(section["source"])
+        else:
+            kept.append(section)
+    return kept
+
+
+def _local_challenge(section):
+    """Turn explicit term-to-definition pairs into a decision with a verifiable answer."""
+    pairs = []
+    for fact in section["facts"]:
+        label, separator, definition = fact.text.partition(":")
+        if (separator and fact.kind == "text" and 1 <= len(label.split()) <= 4
+                and 4 <= len(definition.split()) <= 14 and not re.search(r"[?!.]", label)):
+            pairs.append((label.strip(), definition.strip().rstrip(".!?"), fact))
+    if len({label.casefold() for label, _, _ in pairs}) < 3:
+        return None
+    for label, definition, fact in pairs:
+        if label.casefold() in definition.casefold():
+            continue
+        options = [item[0] for item in pairs if item[0] != label][:2]
+        # Put the correct term in source order, without a fixed correct position.
+        choices = [item[0] for item in pairs if item[0] in {*options, label}]
+        if len(choices) != 3:
+            continue
+        return {
+            "question": "Which option matches this description?",
+            "situation": definition[0].upper() + definition[1:] + ".",
+            "choices": choices,
+            "answer": f"{label}: {definition}.",
+            "fact": fact,
+        }
+    return None
+
+
+def _featured_explanation(scene, text, facts):
+    if not text or not facts:
+        return
+    refs = list(dict.fromkeys(uid for fact in facts for uid in fact.sources))
+    scene["takeaway"] = {"text": text, "sources": refs}
+    # Preserve formulas and source illustrations. Use the remaining space for evidence
+    # that adds something to the takeaway.
+    scene["facts"] = [fact for fact in scene["facts"] if _text_key(fact.text) != _text_key(text)][:2]
+
+
+def _challenge_slide(title, challenge):
+    return {"layout": "challenge", "role": "challenge", "title": title,
+            "setup": challenge.get("situation"), "choices": challenge.get("choices", [])}
+
+
 def compose(result, method, stats):
     """Compose a lesson from its question plan and source evidence."""
     if method not in METHODS:
         raise ValueError("Unknown slide composition method.")
-    sections = _sections(result)
+    sections = _merge_empty_dividers(_sections(result))
+    if method in MODES:
+        return orchestrate(result, sections, method, stats)
     cards = study_slides(result)
     opening = cards[0] if cards and cards[0].get("kind") == "opening" else None
+    corner_examples = {section["id"]: example for section in sections if (example := _corner_example(section))}
     with measure(stats, "layout"):
         directions = {section["id"]: _draft(section) for section in sections}
-    model_sections = [section for section in sections if section["facts"] and not section["appendix"]]
-    if method == "hybrid":
-        model_sections = [section for section in model_sections if section["images"] or len(section["facts"]) > 8]
-    if method == "teaching":
-        model_sections = [section for section in model_sections
-                          if sum(fact.kind != "code" for fact in section["facts"]) >= 2
-                          and (section["images"] or len(section["facts"]) >= 6)]
-    stats["composition_candidate_sections"] = len(model_sections) if method not in {"rules", "linear"} else 0
-    repairs = 0
-    briefs = {}
-    applied = 0
-    if method not in {"rules", "linear"} and model_sections:
-        with measure(stats, "composition_model"):
-            if method == "teaching":
-                briefs = _model_teaching_briefs(model_sections, directions, stats)
-            else:
-                directions, repairs = _model_directions(model_sections, directions, method, stats)
-
     scenes = []
     used_questions = set()
     if opening:
-        scenes.append({"layout": "opening", "role": "opening", "title": opening["title"],
-                       "setup": opening.get("setup")})
+        setup = opening.get("setup") or ""
+        title = opening["title"]
+        if method != "linear" and corner_examples and any("simplex" in section["title"].casefold() for section in sections):
+            title = "How does Simplex find the best corner?"
+            setup = "Predict what you need to compare at each feasible corner. Then check the worked example and follow how Simplex moves from corner to corner."
+        scenes.append({"layout": "opening", "role": "opening", "title": title,
+                       "setup": "" if GENERIC_SETUP.match(setup) else setup})
         used_questions.add(opening["title"])
     if method == "linear":
         sections.sort(key=lambda section: (section["page"] is None, section["page"] or 0))
     next_transition = 0
+    challenge_budget = max(1, len(sections) // 9)
+    challenge_count = 0
     with measure(stats, "placement"):
         for index, section in enumerate(sections):
             draft = directions[section["id"]]
@@ -540,50 +522,46 @@ def compose(result, method, stats):
             if set(re.findall(r"\d+(?:\.\d+)?", title)) - set(re.findall(r"\d+(?:\.\d+)?", evidence)):
                 title = section["title"]
 
-            candidates = [fact for fact in section["facts"] if fact.text != title]
+            candidates = [fact for fact in section["facts"] if _text_key(fact.text) != _text_key(title)]
+            images = _slide_images(section["images"]) if method != "linear" else section["images"]
             preferred = [draft.lead, *draft.support]
-            brief = briefs.get(section["id"])
-            if brief:
-                preferred = ([brief.takeaway, *brief.evidence] if brief.mode == "explanation"
-                             else [*brief.evidence, brief.takeaway])
             facts = _compact_facts(candidates, preferred, linear=method == "linear",
-                                   has_images=bool(section["images"]))
+                                   has_images=bool(images))
             scene = {
                 "layout": "lesson", "title": title, "role": _role(title, facts) if facts else "explanation",
-                "facts": facts, "notes": section["source"], "images": section["images"],
+                "facts": facts, "notes": {**section.get("divider_notes", {}), **section["source"]}, "images": images,
                 "appendix": section["appendix"],
             }
-            selected_ids = {fact.id for fact in facts}
-            if brief and brief.takeaway in selected_ids and selected_ids.intersection(brief.evidence):
-                scene["teaching_mode"] = brief.mode
-                order = {uid: index for index, uid in enumerate(preferred)}
-                facts.sort(key=lambda fact: order.get(fact.id, len(order)))
-                scene["comparison"] = (brief.mode == "comparison" and not scene["images"]
-                                       and set(brief.evidence) <= selected_ids)
-                if brief.mode == "worked_example":
-                    scene["role"] = "example"
-                applied += 1
-            elif draft.layout == "columns" and scene["role"] == "comparison" and len(facts) == 2 and not scene["images"]:
+            if draft.layout == "columns" and scene["role"] == "comparison" and len(facts) == 2 and not scene["images"]:
                 scene["comparison"] = True
-            elif method in {"rules", "linear"}:
+            else:
                 order = {fact.id: index for index, fact in enumerate(candidates)}
                 facts.sort(key=lambda fact: order[fact.id])
             question = section["original_question"]
             if method != "linear" and question.endswith("?") and question != title:
                 scene["original_question"] = question
-                if question not in used_questions and index >= next_transition and not section["appendix"]:
+                if (question not in used_questions and index >= next_transition and not section["appendix"]
+                        and _question_adds_context(question, title)):
                     scene["question"] = question
                     used_questions.add(question)
                     next_transition = index + 3
+            if (method == "rules" and not section["appendix"] and section["id"] not in corner_examples
+                    and challenge_count < challenge_budget and (challenge := _local_challenge(section))):
+                _featured_explanation(scene, challenge["answer"], [challenge["fact"]])
+                scene.update(question=None, role="reveal", comparison=False)
+                scenes.append(_challenge_slide(f"Which option fits? · {title}", challenge))
+                challenge_count += 1
+            if method != "linear" and (example := corner_examples.get(section["id"])):
+                scene.update(title="Compare the objective at each corner", role="example",
+                             question="Which candidate has the highest objective value?",
+                             facts=[], images=[], worked_example=example)
             scenes.append(scene)
-    if method == "teaching":
-        stats["teaching_briefs_applied"] = applied
-        repairs = len(model_sections) - applied
-    return scenes, repairs
+    stats["challenge_reveal_pairs"] = challenge_count
+    return scenes, 0
 
 
 def lesson_cards(scenes, *, include_notes=False):
-    """Send the same teaching sequence to the browser that Rules exports to PowerPoint."""
+    """Send the PowerPoint teaching sequence to the browser."""
     cards = []
     for scene in scenes:
         role = scene.get("role", "explanation")
@@ -591,10 +569,24 @@ def lesson_cards(scenes, *, include_notes=False):
         content = [{"text": fact.text, "source_id": fact.source, "source_ids": fact.sources,
                     "label": fact.label, "format": fact.kind}
                    for fact in facts if fact.text != scene["title"]]
+        content.extend({"text": block["text"], "label": block.get("label"), "format": "text"}
+                       for block in scene.get("authored_blocks", []))
         content.extend({"text": "", "source_id": visual["id"], "visual_ids": [visual["id"]]}
                        for visual in scene.get("images", []))
         card = {"kind": "appendix" if scene.get("appendix") else role, "title": scene["title"],
                 "question": scene.get("question"), "setup": scene.get("setup"), "content": content}
+        if scene.get("worked_example"):
+            card["worked_example"] = scene["worked_example"]
+        if scene.get("takeaway"):
+            card["takeaway"] = scene["takeaway"]["text"]
+        if scene.get("choices"):
+            card["choices"] = scene["choices"]
+        if scene.get("hypothetical"):
+            card["hypothetical"] = True
+        if scene.get("bridge"):
+            card["bridge"] = scene["bridge"]
+        if scene.get("overview"):
+            card["overview"] = scene["overview"]
         if include_notes:
             source_notes = scene.get("notes", {})
             if source_notes or scene.get("presenter_notes"):

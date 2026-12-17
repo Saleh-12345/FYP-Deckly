@@ -1,8 +1,80 @@
 """Run metrics use provider usage counts and include every network attempt."""
+import hashlib
 import json
+import math
+import os
+import tempfile
 import time
 from contextlib import contextmanager
+from functools import lru_cache
 from pathlib import Path
+
+USD_TO_PKR = 275
+
+
+def paid_openrouter_cost(requests):
+    attempts = [request for request in requests if request.get("provider") == "openrouter_paid"]
+    if not attempts:
+        return {}
+    charged = [request["cost_usd"] for request in attempts if request.get("cost_usd") is not None]
+    missing = len(attempts) - len(charged)
+    usd = sum(charged) if charged else None
+    return {"paid_openrouter_cost_usd": usd, "paid_openrouter_cost_pkr": usd * USD_TO_PKR if usd is not None else None,
+            "paid_openrouter_attempts_without_cost": missing}
+
+
+def _paid_attempt_key(attempt):
+    return attempt.get("started_at"), attempt.get("prompt_bytes")
+
+
+def record_paid_attempt(directory, attempt):
+    """Persist a provider receipt before its enclosing run finishes."""
+    key = hashlib.sha256(repr(_paid_attempt_key(attempt)).encode()).hexdigest()
+    directory = Path(directory) / ".paid-attempts"
+    directory.mkdir(parents=True, exist_ok=True)
+    receipt = {field: attempt.get(field) for field in ("provider", "started_at", "prompt_bytes", "cost_usd")}
+    temp = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="w", dir=directory, delete=False, encoding="utf-8") as stream:
+            temp = Path(stream.name)
+            json.dump(receipt, stream)
+        os.replace(temp, directory / f"{key}.json")
+    finally:
+        if temp is not None:
+            temp.unlink(missing_ok=True)
+
+
+@lru_cache(maxsize=1024)
+def _paid_attempts(path, modified_ns, size):
+    data = json.loads(path.read_text(encoding="utf-8"))
+    rows = data if isinstance(data, list) else [data]
+    attempts = []
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        requests = [row] if row.get("provider") == "openrouter_paid" else row.get("requests", [])
+        for attempt in requests:
+            if isinstance(attempt, dict) and attempt.get("provider") == "openrouter_paid":
+                attempts.append((_paid_attempt_key(attempt), attempt.get("cost_usd")))
+    return attempts
+
+
+def recorded_paid_spend(paths):
+    """Deduplicate receipts copied into both run metrics and benchmark reports."""
+    amounts = {}
+    for path in set(paths):
+        try:
+            stat = path.stat()
+            attempts = _paid_attempts(path, stat.st_mtime_ns, stat.st_size)
+        except (OSError, ValueError):
+            continue
+        for key, cost in attempts:
+            if cost is not None or key not in amounts:
+                amounts[key] = cost
+    known = [price for price in amounts.values() if price is not None]
+    usd = math.fsum(known)
+    return {"usd": usd, "pkr": usd * USD_TO_PKR, "recorded_attempts": len(amounts),
+            "attempts_without_charge": len(amounts) - len(known)}
 
 
 @contextmanager
@@ -62,12 +134,13 @@ def with_latency_breakdown(row):
     parallel_wall = row.get("parallel_retry_wall_seconds")
     parallel_unmeasured = (row.get("chapter_workers", 1) > 1 and bool(failed or retry_seconds)
                            and (parallel_work is None or parallel_wall is None))
-    if (elapsed is not None and row.get("status") not in {"failed", "fallback", "provider_unavailable"}
+    if (elapsed is not None and row.get("status") not in {"failed", "fallback", "provider_unavailable", "stopped"}
             and not accepted_truncation and not parallel_unmeasured):
         excluded = max(0, retry_seconds + failed_seconds - (parallel_work or 0)) + (parallel_wall or 0)
         latency = round(max(0, elapsed - excluded), 4)
     return {
         **row,
+        **paid_openrouter_cost(requests),
         "stages": stages,
         "bottleneck": bottleneck,
         "latency_seconds": latency,

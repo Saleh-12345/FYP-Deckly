@@ -1,3 +1,5 @@
+import {workedExampleMarkup} from "./worked_example.js";
+
 const $ = id => document.getElementById(id);
 const apiRoot = "api/evaluation";
 const presets = {
@@ -25,6 +27,28 @@ function node(tag, text, className) {
   if (text !== undefined) result.textContent = text;
   if (className) result.className = className;
   return result;
+}
+
+function storyMapMarkup(graph, withParent) {
+  const map = node("div", undefined, "story-map");
+  const flow = node("div", undefined, "story-map-flow");
+  if (withParent) {
+    const parent = node("div", undefined, "story-node parent");
+    parent.append(node("span", "Supports", "story-node-label"), document.createTextNode(graph.parent));
+    const link = node("div", undefined, "story-link");
+    link.append(node("span", graph.link), node("b", "↓"));
+    flow.append(parent, link);
+  }
+  flow.append(node("div", graph.claim, "story-node claim"));
+  if (graph.parts?.length) {
+    const parts = node("div", undefined, "story-map-parts");
+    graph.parts.forEach((part) => parts.append(node("div", part, "story-part")));
+    flow.append(parts);
+  } else if (graph.return) {
+    flow.append(node("div", graph.return, "story-node consequence"));
+  }
+  map.append(flow);
+  return map;
 }
 
 function button(text, action) {
@@ -82,7 +106,14 @@ async function request(path, {token, body, method = "GET"} = {}) {
     headers["Content-Type"] = "application/json";
     body = JSON.stringify(body);
   }
-  const response = await fetch(apiRoot + path, {method, headers, body, cache: "no-store"});
+  let response;
+  try {
+    response = await fetch(apiRoot + path, {method, headers, body, cache: "no-store"});
+  } catch (cause) {
+    const error = new Error("Could not reach Deckly. Check whether the local server is running.", {cause});
+    error.connectionLost = true;
+    throw error;
+  }
   const data = await response.json().catch(() => ({}));
   if (!response.ok) {
     const invalid = Array.isArray(data.detail) && data.detail[0]?.msg;
@@ -98,6 +129,28 @@ const jobMessage = job => job.retry_at
   ? `${job.message} Retrying in ${Math.max(0, Math.ceil(job.retry_at - Date.now() / 1000))}s.`
   : job.message;
 const providerWait = row => row.provider_wait_seconds ?? row.retry_wait_seconds ?? row.rate_limit_wait_seconds;
+function openRouterCharge(rows) {
+  const paid = rows.filter(row => row.paid_openrouter_attempts_without_cost != null);
+  if (!paid.length) return "";
+  const totals = paid.filter(row => row.paid_openrouter_cost_usd != null);
+  if (!totals.length) return "Charge unavailable";
+  const pkr = totals.reduce((sum, row) => sum + row.paid_openrouter_cost_pkr, 0);
+  const usd = totals.reduce((sum, row) => sum + row.paid_openrouter_cost_usd, 0);
+  const partial = paid.some(row => row.paid_openrouter_attempts_without_cost);
+  return `PKR ${pkr.toFixed(4)} (USD ${usd.toFixed(6)})${partial ? " · subtotal" : ""}`;
+}
+
+function requestPaidApproval() {
+  const dialog = $("composition-paid-dialog");
+  const password = dialog.querySelector('input[name="approval"]');
+  dialog.returnValue = "";
+  dialog.showModal();
+  return new Promise(resolve => dialog.addEventListener("close", () => {
+    const value = dialog.returnValue === "approve" ? password.value : null;
+    password.value = "";
+    resolve(value);
+  }, {once: true}));
+}
 const displayStatus = row => {
   if (row.status === "failed" && row.requests?.length && row.requests.every(attempt =>
     attempt.http_status === 408 || (attempt.http_status >= 500 && attempt.http_status < 600))) {
@@ -120,12 +173,13 @@ function initializeBenchmarkForm(state, methods, config) {
   const help = $("evaluation-run-help");
   const submit = form.querySelector('button[type="submit"]');
   const supported = new Map(config.providers.map(item => [item.id, item.model]));
-  options(fields.provider, config.providers.map(item => [item.id, item.id === "gemini" ? "Gemini" : item.id]));
+  const providerNames = {gemini: "Gemini", openrouter: "OpenRouter · free", openrouter_paid: "OpenRouter · paid DeepSeek"};
+  options(fields.provider, config.providers.map(item => [item.id, providerNames[item.id] || item.id]));
   if (!supported.size) {
     options(fields.provider, [], "No provider keys available");
     help.textContent = "No provider API keys are configured. Local-only can run without a key; Single prompt, Stepwise, and Hybrid methods need a provider key. Add one to .env and restart the app to enable them.";
   } else {
-    help.textContent = "Upload a file, choose a page/slide range, and select methods. Model-based methods use the pinned provider and model; Local-only makes no model calls.";
+    help.textContent = "";
   }
   fields.source.closest("label").hidden = !config.sample;
   if (supported.has("gemini")) fields.provider.value = "gemini";
@@ -148,8 +202,21 @@ function initializeBenchmarkForm(state, methods, config) {
     const modelNeeded = [...form.querySelectorAll('[name="method"]:checked')].some(input => input.value !== "local");
     fields.provider.disabled = fields.model.disabled = !modelNeeded;
     fields.model.required = modelNeeded;
-    $("evaluation-endpoint").hidden = !modelNeeded || fields.provider.value !== "openrouter";
-    fields.endpoint.required = modelNeeded && fields.provider.value === "openrouter";
+    const openRouter = ["openrouter", "openrouter_paid"].includes(fields.provider.value);
+    $("evaluation-endpoint").hidden = !modelNeeded || !openRouter;
+    fields.endpoint.required = modelNeeded && openRouter;
+    const paid = modelNeeded && fields.provider.value === "openrouter_paid";
+    const defaultLimit = config.output_token_defaults[paid ? "openrouter_paid" : "default"];
+    fields.max_output_tokens.disabled = !modelNeeded;
+    fields.max_output_tokens.placeholder = String(defaultLimit);
+    $("evaluation-output-limit-help").hidden = !modelNeeded;
+    $("evaluation-output-limit-help").textContent = `Leave blank to use ${defaultLimit.toLocaleString()} tokens per request.`
+      + (paid ? " DeepSeek’s reasoning counts toward this limit." : "");
+    if (paid) fields.model.value = "deepseek/deepseek-v4.1-flash-1214";
+    fields.model.readOnly = paid;
+    $("evaluation-paid-approval").hidden = fields.approval.disabled = !paid;
+    fields.approval.required = paid;
+    if (!paid) fields.approval.value = "";
     fields.planner_ab.disabled = !modelNeeded;
   }
 
@@ -159,6 +226,7 @@ function initializeBenchmarkForm(state, methods, config) {
       batch.status === "finished" && batch.provider === provider);
     const current = previous?.model || (provider === "gemini" ? "gemini-3.5-flash-lite" : supported.get(provider));
     fields.model.value = current === "openrouter/free" ? "" : current || "";
+    fields.endpoint.value = provider === "openrouter_paid" ? "deepseek" : "";
     syncProvider();
   };
   const fileExtension = name => {
@@ -167,55 +235,107 @@ function initializeBenchmarkForm(state, methods, config) {
   };
   let countRequest = 0;
   let selectedCount;
-  const applySection = () => {
+  let counting = false;
+  let countError = "";
+  const countStatus = $("evaluation-slide-count");
+  const range = $("evaluation-range");
+
+  function describeRange() {
+    const sample = fields.source.value === "sample";
+    const file = fields.file.files[0];
+    const extension = file && fileExtension(file.name);
+    const unit = !sample && extension === ".pdf" ? "Pages" : "Slides";
+    if (!sample && !file) countStatus.textContent = "";
+    else if (!sample && extension === ".docx") countStatus.textContent = "Entire document";
+    else if (!sample && counting) countStatus.textContent = "Counting slides or pages…";
+    else if (!sample && countError) countStatus.textContent = countError;
+    else if (fields.first_slide.value && fields.last_slide.value) {
+      const total = !sample && selectedCount ? ` of ${selectedCount}` : "";
+      countStatus.textContent = `${unit} ${fields.first_slide.value}–${fields.last_slide.value}${total}`;
+    } else countStatus.textContent = "Enter a slide or page range.";
+  }
+
+  function applySection() {
     if (fields.section.value) {
       [fields.first_slide.value, fields.last_slide.value] = fields.section.value.split("-");
+    } else {
+      range.open = true;
     }
-  };
-  const syncSource = () => {
+    describeRange();
+  }
+
+  function syncSource() {
     const sample = fields.source.value === "sample";
+    const file = fields.file.files[0];
+    const singleDocument = !sample && file && fileExtension(file.name) === ".docx";
     $("evaluation-section").hidden = !sample;
     $("evaluation-upload").hidden = sample;
     fields.file.required = !sample;
-    const singleDocument = !sample && fields.file.files[0]
-      && fileExtension(fields.file.files[0].name) === ".docx";
+    range.hidden = !sample && (!file || Boolean(singleDocument));
     fields.first_slide.disabled = fields.last_slide.disabled = Boolean(singleDocument);
+    for (const input of [fields.first_slide, fields.last_slide]) {
+      if (!sample && selectedCount) input.max = String(selectedCount);
+      else input.removeAttribute("max");
+    }
     if (sample) applySection();
     else {
       fields.first_slide.value = "1";
-      fields.last_slide.value = singleDocument ? "1" : selectedCount || "1";
+      fields.last_slide.value = singleDocument ? "1" : selectedCount || "";
+      range.open = Boolean(countError);
+      describeRange();
     }
-  };
+  }
   fields.provider.addEventListener("change", setModel);
   fields.source.addEventListener("change", syncSource);
-  fields.file.addEventListener("change", () => {
+  fields.file.addEventListener("change", async () => {
     const file = fields.file.files[0];
     $("evaluation-file-name").textContent = file?.name || "No file selected";
     selectedCount = undefined;
+    countError = "";
+    counting = Boolean(file && fileExtension(file.name) !== ".docx");
     const requestId = ++countRequest;
     syncSource();
-    if (!file || fileExtension(file.name) === ".docx") return;
-    const statusCount = $("evaluation-slide-count");
-    statusCount.textContent = "Counting slides…";
+    if (!counting) return;
     const body = new FormData();
     body.append("file", file);
-    request("/slide-count", {method: "POST", body}).then(result => {
-      if (requestId !== countRequest || fields.file.files[0] !== file) return;
+    try {
+      const result = await request("/slide-count", {method: "POST", body});
+      if (requestId !== countRequest) return;
+      if (!Number.isInteger(result.count) || result.count < 1) throw new Error("No slides or pages were detected.");
       selectedCount = result.count;
-      fields.last_slide.value = String(result.count);
-      statusCount.textContent = `${result.count} slides detected`;
-    }).catch(error => {
-      if (requestId === countRequest) statusCount.textContent = error.message;
-    });
+    } catch (error) {
+      if (requestId !== countRequest) return;
+      countError = error.message + " Enter the range manually.";
+    } finally {
+      if (requestId === countRequest) {
+        counting = false;
+        if (fields.source.value !== "sample") syncSource();
+      }
+    }
   });
   fields.section.addEventListener("change", applySection);
-  for (const range of [fields.first_slide, fields.last_slide]) {
-    range.addEventListener("input", () => { fields.section.value = ""; });
+  for (const input of [fields.first_slide, fields.last_slide]) {
+    input.addEventListener("input", () => {
+      fields.section.value = "";
+      countError = "";
+      describeRange();
+    });
+    input.addEventListener("invalid", () => { range.open = !range.hidden; });
   }
   setModel();
   syncSource();
   form.addEventListener("submit", async event => {
     event.preventDefault();
+    if (counting && fields.source.value !== "sample") {
+      status.textContent = "Wait for the slide count before starting the benchmark.";
+      return;
+    }
+    if (Number(fields.last_slide.value) < Number(fields.first_slide.value)) {
+      range.open = true;
+      status.textContent = "The last slide or page must be at or after the first.";
+      fields.last_slide.focus();
+      return;
+    }
     const selected = [...form.querySelectorAll('[name="method"]:checked')].map(input => input.value);
     if (!selected.length) {
       status.textContent = "Choose at least one method.";
@@ -224,11 +344,17 @@ function initializeBenchmarkForm(state, methods, config) {
     const settings = {
       first_slide: Number(fields.first_slide.value), last_slide: Number(fields.last_slide.value),
       provider: fields.provider.value, model: fields.model.value.trim(), endpoint: fields.endpoint.value.trim(),
-      methods: selected, repeats: Number(fields.repeats.value), max_output_tokens: Number(fields.max_output_tokens.value),
+      methods: selected, repeats: Number(fields.repeats.value),
+      max_output_tokens: fields.max_output_tokens.disabled || !fields.max_output_tokens.value
+        ? null : Number(fields.max_output_tokens.value),
       planner_ab: !fields.planner_ab.disabled && fields.planner_ab.checked, sample: fields.source.value === "sample",
     };
     const body = new FormData();
     body.append("settings", JSON.stringify(settings));
+    if (!fields.approval.disabled) {
+      body.append("approval", fields.approval.value);
+      fields.approval.value = "";
+    }
     if (!settings.sample && fields.file.files[0]) body.append("file", fields.file.files[0]);
     submit.disabled = true;
     status.textContent = "Queueing benchmark…";
@@ -236,7 +362,9 @@ function initializeBenchmarkForm(state, methods, config) {
       const job = await request("/benchmarks", {method: "POST", body});
       await state.watch(job.id);
     } catch (error) {
-      status.textContent = error.message;
+      status.textContent = error.connectionLost
+        ? "Could not confirm the benchmark started. Check saved benchmarks when Deckly reconnects before submitting again."
+        : error.message;
       submit.disabled = false;
     }
   });
@@ -265,6 +393,8 @@ function renderMetrics(batch, methods, compare) {
   body.replaceChildren();
   const reports = batch.rows || [];
   if (reports.length) {
+    const actual = openRouterCharge(reports);
+    if (actual) body.append(node("p", "Actual OpenRouter charge · " + actual));
     const download = node("a", "Download benchmark CSV");
     download.href = `${apiRoot}/benchmarks/${batch.id}/results.csv`;
     const pricing = node("p", "Expected PKR uses the benchmark timestamp to select DeepSeek Flash peak or off-peak pricing. " +
@@ -283,22 +413,11 @@ function renderMetrics(batch, methods, compare) {
     let order = {key: "original", direction: 1};
     const indexedRuns = runs.map((row, index) => ({row, index}));
     const columns = [
-      {key: "status", label: "Status", value: row => ({success: 0, fallback: 1, provider_unavailable: 2, failed: 3}[displayStatus(row)] ?? 4)},
-      {key: "latency", label: "Latency", value: row => row.latency_seconds},
-      {key: "time", label: "Elapsed", title: "Total elapsed time", value: row => row.total_seconds},
-      {key: "provider_wait", label: "Provider wait", value: providerWait},
-      {key: "failed_time", label: "Failed attempt time", value: row => row.failed_request_seconds},
-      {key: "calls", label: "Attempts", title: "Model requests", value: row => row.request_count},
-      {key: "question_count", label: "Questions", title: "Generated question count, including the main question", value: row => row.question_count},
-      {key: "input_tokens", label: "Input tokens", title: "Input token count; marked partial when usage data is incomplete", value: row => row.input_tokens},
-      {key: "output_tokens", label: "Output tokens", title: "Output token count; marked partial when usage data is incomplete", value: row => row.output_tokens},
-      {key: "prompt_bytes", label: "Prompt bytes", value: row => row.prompt_bytes},
-      {key: "cost", label: "Cost", title: "Estimated cost in USD", value: row => row.cost_usd},
-      {key: "expected_cost", label: "Expected DeepSeek cost (PKR)", value: row => row.deepseek_flash_expected_pkr},
-      {key: "source_ids", label: "Source IDs", value: row => metricRatio(row.quality?.placed_units, row.quality?.source_units)},
-      {key: "formulas", label: "Formulas", title: "Formulas preserved / detected", value: row => metricRatio(row.quality?.formulas_preserved, row.quality?.formulas_total)},
-      {key: "terms", label: "Defined terms", value: row => metricRatio(row.quality?.defined_terms_preserved, row.quality?.defined_terms_total)},
-      {key: "slowest_stage", label: "Slowest stage", title: "Slowest processing stage and elapsed time", value: row => row.bottleneck?.seconds},
+        {key: "status", label: "Status", value: row => ({success: 0, fallback: 1, provider_unavailable: 2, failed: 3}[displayStatus(row)] ?? 4)},
+        {key: "latency", label: "Latency", value: row => row.latency_seconds},
+        {key: "time", label: "Elapsed", value: row => row.total_seconds},
+        {key: "source_ids", label: "Source coverage", value: row => metricRatio(row.quality?.placed_units, row.quality?.source_units)},
+        {key: "expected_cost", label: "DeepSeek estimate (PKR)", value: row => row.deepseek_flash_expected_pkr},
     ];
     const frame = node("div", undefined, "benchmark-table benchmark-metrics-table");
     frame.tabIndex = 0;
@@ -338,7 +457,7 @@ function renderMetrics(batch, methods, compare) {
       sortArrows.set(column.key, arrow);
       header.append(cell);
     }
-    const planHeader = node("th", "Plan");
+    const planHeader = node("th", "Run details");
     planHeader.scope = "col";
     header.append(planHeader);
     const tableBody = result.createTBody();
@@ -377,24 +496,43 @@ function renderMetrics(batch, methods, compare) {
       const values = [
         {text: seconds(row.latency_seconds), tone: "neutral"},
         {text: seconds(row.total_seconds), tone: "neutral"},
-        {text: seconds(providerWait(row)), tone: "neutral"},
-        {text: seconds(row.failed_request_seconds), tone: "neutral"},
-        {text: row.request_count ?? "—", tone: "neutral"},
-        {text: row.question_count_unavailable ? "Unavailable" : row.question_count ?? "—", tone: "neutral"},
-        tokenMetric(row.input_tokens),
-        tokenMetric(row.output_tokens),
-        {text: row.prompt_bytes ?? "—", tone: "neutral"},
-        {text: row.cost_usd == null ? "Unknown" : `$${row.cost_usd}`, tone: row.cost_usd == null ? "neutral" : "good"},
-        {text: estimate, tone: row.deepseek_flash_attempts_without_usage ? "partial" : "neutral"},
         metricValue(quality.placed_units, quality.source_units),
-        metricValue(quality.formulas_preserved, quality.formulas_total),
-        metricValue(quality.defined_terms_preserved, quality.defined_terms_total),
+        {text: estimate, tone: row.deepseek_flash_attempts_without_usage ? "partial" : "neutral"},
       ];
       for (const item of values) {
         const cell = tableRow.insertCell();
         cell.append(node("span", String(item.text), `benchmark-metric-tag metric-${item.tone}`));
       }
-      const stageCell = tableRow.insertCell();
+      const planCell = tableRow.insertCell();
+      if (["success", "fallback"].includes(row.status)) {
+        planCell.append(button("Compare", () => compare(row.run_id)));
+      }
+      const details = node("details", undefined, "benchmark-run-telemetry");
+      const metrics = node("dl");
+      const reasoningEfforts = [...new Set((row.requests || []).map(attempt => attempt.requested_reasoning_effort).filter(Boolean))];
+      const reasoningKnown = row.requests?.some(attempt => attempt.reasoning_tokens != null);
+      const supplemental = [
+        ...(openRouterCharge([row]) ? [["Actual OpenRouter charge", openRouterCharge([row])]] : []),
+        ["Questions", row.question_count_unavailable ? "Unavailable" : row.question_count ?? "—"],
+        ["Formulas", metricValue(quality.formulas_preserved, quality.formulas_total).text],
+        ["Defined terms", metricValue(quality.defined_terms_preserved, quality.defined_terms_total).text],
+        ["Provider wait", seconds(providerWait(row))],
+        ["Failed attempt time", seconds(row.failed_request_seconds)],
+        ["Model attempts", row.request_count ?? "—"],
+        ["Input tokens", tokenMetric(row.input_tokens).text],
+        ["Output tokens", tokenMetric(row.output_tokens).text],
+        ...(reasoningEfforts.length ? [["Requested reasoning effort", reasoningEfforts.join(", ")]] : []),
+        ...(reasoningKnown ? [["Reported reasoning tokens", tokenMetric(row.reasoning_tokens).text]] : []),
+        ["Prompt bytes", row.prompt_bytes ?? "—"],
+        ["Reported cost", row.cost_usd == null ? "Unknown" : `$${row.cost_usd}`],
+      ];
+      for (const [label, value] of supplemental) {
+        const item = node("div");
+        item.append(node("dt", label), node("dd", String(value)));
+        metrics.append(item);
+      }
+      details.append(node("summary", "More metrics"), metrics);
+      planCell.append(details);
       if (row.bottleneck) {
         const bottleneck = node("details", undefined, "benchmark-stage-breakdown");
         bottleneck.append(node("summary", `${row.bottleneck.stage.replaceAll("_", " ")} · ${seconds(row.bottleneck.seconds)}`));
@@ -425,18 +563,10 @@ function renderMetrics(batch, methods, compare) {
         }
         if (stages.childElementCount) {
           bottleneck.append(stages);
-          stageCell.append(bottleneck);
+          details.append(bottleneck);
         } else {
-          stageCell.textContent = `${row.bottleneck.stage.replaceAll("_", " ")} · ${seconds(row.bottleneck.seconds)}`;
+          details.append(node("p", `${row.bottleneck.stage.replaceAll("_", " ")} · ${seconds(row.bottleneck.seconds)}`));
         }
-      } else {
-        stageCell.textContent = "—";
-      }
-      const planCell = tableRow.insertCell();
-      if (["success", "fallback"].includes(row.status)) {
-        planCell.append(button("Compare", () => compare(row.run_id)));
-      } else {
-        planCell.textContent = "—";
       }
     }
 
@@ -533,37 +663,89 @@ function pyramidMarkup(tree) {
 }
 
 function compositionMarkup(report, url) {
+  const executionQuery = report.execution ? `?execution=${encodeURIComponent(report.execution)}` : "";
   const link = node("a", "Download composition CSV");
-  link.href = apiRoot + url + "/results.csv";
+  link.href = apiRoot + url + "/results.csv" + executionQuery;
   const ratio = (value, total) => value == null ? "—" : (total ? `${value}/${total}` : "—");
   const rows = report.rows.map(row => {
     const quality = row.quality;
     let artifact = "—";
     if (row.artifact) {
       artifact = node("a", "PowerPoint");
-      artifact.href = apiRoot + url + "/" + row.artifact;
+      artifact.href = apiRoot + url + "/" + row.artifact + executionQuery;
       artifact.setAttribute("aria-label", `Download ${row.label} PowerPoint`);
     }
     const name = node("div", row.label);
     if (row.error) {
       const error = node("details");
-      const outcome = {provider_unavailable: "Provider unavailable", failed: "Method error", fallback: "Rules fallback"};
+      const outcome = {provider_unavailable: "Provider unavailable", failed: "Method error", fallback: "Rules fallback", stopped: "Stopped"};
       error.append(node("summary", outcome[displayStatus(row)] || "Details"), node("p", row.error));
       name.append(error);
     } else if (row.status === "fallback") {
       name.append(node("p", "Rules fallback", "muted"));
     }
-    return [name, artifact, quality?.slides ?? "—", seconds(row.latency_seconds), seconds(row.total_seconds),
-      seconds(providerWait(row)), seconds(row.failed_request_seconds),
-      row.request_count && row.usage_unknown_requests ? "Partial" : (row.total_tokens ?? "—"),
-      ratio(quality?.source_in_notes_or_on_slide, quality?.source_units),
+    if (row.review_notes?.length) {
+      const review = node("details");
+      const list = node("ul");
+      for (const item of row.review_notes) {
+        const place = item.slide ? `Slide ${item.slide}` : `Chapter ${item.chapter}`;
+        list.append(node("li", `${place} · ${item.message}`));
+      }
+      review.append(node("summary", `Review notes (${row.review_notes.length})`), list);
+      name.append(review);
+    }
+    const details = node("details", undefined, "benchmark-run-telemetry");
+    const metrics = node("dl");
+    const supplemental = [
+      ...(openRouterCharge([row]) ? [["Actual OpenRouter charge", openRouterCharge([row])]] : []),
+      ["Elapsed", seconds(row.total_seconds)], ["Provider wait", seconds(providerWait(row))],
+      ["Failed attempt time", seconds(row.failed_request_seconds)],
+      ["Model attempts", row.request_count ?? "—"],
+      ["Input tokens", row.input_tokens ?? "—"],
+      ["Cached input tokens", row.cached_input_tokens ?? "—"],
+      ["Output tokens", row.output_tokens ?? "—"],
+      ["Reasoning tokens", row.reasoning_tokens ?? "—"],
+      ["Tokens", row.request_count && row.usage_unknown_requests ? "Partial" : row.total_tokens ?? "—"],
+      ["Slowest stage", row.bottleneck?.stage ?? "—"],
+      ["DeepSeek estimate (PKR)", row.deepseek_flash_expected_pkr?.toFixed(6) ?? "—"],
+      ["Successful request time", seconds(row.successful_request_seconds)],
+      ["Output token limit", row.max_output_tokens ?? "—"],
+      ["Images embedded", ratio(quality?.images_embedded, quality?.images)],
+      ["Images with same-page text", ratio(quality?.images_with_same_page_context, quality?.images)],
+      ["Image region violations", quality?.image_bounds_violations ?? "—"],
+      ["Model authored slides", quality?.authored_slides ?? "—"],
+      ["Relationship diagrams", quality?.relationship_diagrams ?? "—"],
+      ["Slides linked to supporting claims", quality?.slides_linked_to_pillars ?? "—"],
+      ["Average visible words per slide", quality?.authored_typical_visible_words ?? "—"],
+      ["Most visible words on one slide", quality?.authored_max_visible_words ?? "—"],
+      ["Challenge slides", quality?.challenge_slides ?? "—"],
+      ["Reveal slides", quality?.reveal_slides ?? "—"],
+      ["Comparison slides", quality?.comparison_slides ?? "—"],
+      ["Process slides", quality?.process_slides ?? "—"],
+      ["Source units cited", quality?.authored_source_units_cited ?? "—"],
+      ["Blocks with an eight-word source match", ratio(quality?.authored_blocks_with_verbatim_source, quality?.authored_blocks)],
+      ["Question titles", quality?.question_titles ?? "—"],
+      ["Question transitions", quality?.question_transitions ?? "—"],
+      ["Worked examples", quality?.worked_examples ?? "—"],
+      ["Procedure slides", quality?.procedure_slides ?? "—"],
+      ["Recap slides", quality?.recap_slides ?? "—"],
+      ["Text overflow slides", quality?.prose_over_budget ?? "—"],
+      ["Code overflow slides", quality?.code_over_budget ?? "—"],
+    ];
+    for (const [label, value] of supplemental) {
+      const item = node("div");
+      item.append(node("dt", label), node("dd", String(value)));
+      metrics.append(item);
+    }
+    details.append(node("summary", "More metrics"), metrics);
+    return [name, artifact, quality?.slides ?? "—", seconds(row.latency_seconds),
       ratio(quality?.source_on_slide, quality?.source_units),
-      ratio(quality?.images_embedded, quality?.images),
-      ratio(quality?.images_with_same_page_context, quality?.images),
-      quality?.image_bounds_violations ?? "—", row.teaching_briefs_applied ?? "—", row.model_sections_repaired ?? "—"];
+      ratio(quality?.source_in_notes_or_on_slide, quality?.source_units), details];
   });
-  return [link, table(["Method", "Slides file", "Slides", "Latency", "Elapsed", "Provider wait", "Failed attempt time", "Tokens", "Source in slides or notes",
-    "Source visible", "Images embedded", "Images with same-page text", "Image region violations", "Briefs applied", "Rule repairs"], rows)];
+  const billed = openRouterCharge(report.rows);
+  return [link, ...(billed ? [node("p", "Actual OpenRouter charge · " + billed)] : []),
+    table(["Method", "PowerPoint", "Slides", "Latency", "Source visible",
+    "Source in slides or notes", "Run details"], rows)];
 }
 
 function comparisonPlanMarkup(plan) {
@@ -604,11 +786,21 @@ function comparisonSlidesMarkup(slides, visuals) {
     if (slide.topic) card.append(node("p", slide.topic, "slide-topic"));
     card.append(node("h3", title, "comparison-slide-title"));
     if (slide.setup || slide.question) card.append(node("p", slide.setup || slide.question, "slide-setup"));
+    if (slide.worked_example) card.append(workedExampleMarkup(slide.worked_example));
+    if (slide.hypothetical) card.append(node("p", "muted", "Hypothetical scenario"));
+    if (slide.takeaway) card.append(node("p", "slide-setup", slide.takeaway));
+    if (slide.overview) card.append(storyMapMarkup(slide.overview, false));
+    if (slide.bridge) card.append(storyMapMarkup(slide.bridge, true));
+    if (slide.choices?.length) {
+      const choices = node("ul");
+      for (const choice of slide.choices) choices.append(node("li", choice));
+      card.append(choices);
+    }
     const content = node("ul", undefined, "comparison-slide-points");
     for (const item of slide.content || []) {
       const point = node("li");
       if (item.label) point.append(node("strong", item.label), document.createElement("br"));
-      if (item.format === "code") {
+      if (["code", "model"].includes(item.format)) {
         const code = node("pre");
         code.style.overflowX = "auto";
         code.append(node("code", item.text));
@@ -693,44 +885,6 @@ function initializeComparison(methods, createPairReview) {
     selects.right.focus({preventScroll: true});
   }
 
-  async function renderComposition(run, article, current) {
-    if (run.phase !== "methods") {
-      article.replaceChildren(node("p", "Select a question-pyramid method to compare its slide layouts."));
-      return;
-    }
-    const url = `/benchmarks/${batch.id}/plan/${run.run_id}/composition`;
-    const refresh = async start => {
-      const status = node("p", start ? "Starting slide composition…" : "Checking available comparisons…", "muted");
-      status.setAttribute("role", "status");
-      article.replaceChildren(status);
-      try {
-        let result = await request(url, start ? {method: "POST"} : {});
-        while (result.status === "running" && current === revision) {
-          status.textContent = jobMessage(result);
-          await new Promise(resolve => setTimeout(resolve, 1500));
-          if (current === revision) result = await request(url);
-        }
-        if (current !== revision) return;
-        const compareLayouts = button(result.status === "finished" ? "Rerun layout benchmark" : "Benchmark layouts",
-          () => refresh(true));
-        if (result.status === "finished") {
-          const review = result.current_layout
-            ? pairReviewAction("Create blind layout review", batch.id, run.run_id, createPairReview)
-            : node("p", "Rerun the layout benchmark to compare decks made with the updated composer.", "muted");
-          article.replaceChildren(...compositionMarkup(result, url), review, compareLayouts);
-        } else {
-          status.textContent = result.message || "Compare slide layouts using this same saved question plan.";
-          article.replaceChildren(status, compareLayouts);
-        }
-      } catch (error) {
-        if (current !== revision) return;
-        status.textContent = error.message;
-        article.append(button("Back to layout results", () => refresh(false)));
-      }
-    };
-    await refresh(false);
-  }
-
   async function render() {
     const current = ++revision;
     const showingMetrics = mode === "metrics";
@@ -761,14 +915,19 @@ function initializeComparison(methods, createPairReview) {
         if (current !== revision) return;
         if (plan.has_study_slides) {
           download.href = `${apiRoot}/benchmarks/${batch.id}/plan/${run.run_id}/powerpoint`;
-          download.setAttribute("aria-label", `Download PowerPoint for ${title.textContent}`);
+          download.textContent = "Download Rules PowerPoint";
+          download.setAttribute("aria-label", `Download Rules PowerPoint for ${title.textContent}`);
           download.hidden = false;
         }
-        if (mode === "composition") {
-          await renderComposition(run, article, current);
-          return;
+        if (mode === "plan") {
+          const createVariants = node("a", "Compare slide composers on this plan");
+          const params = new URLSearchParams({evaluation: "", batch: batch.id, run: run.run_id});
+          createVariants.href = `Engineering.html?${params}#plan-to-slides`;
+          createVariants.classList.add("evaluation-secondary");
+          article.replaceChildren(createVariants, comparisonPlanMarkup(plan));
+        } else {
+          article.replaceChildren(pyramidMarkup(plan.pyramid));
         }
-        article.replaceChildren(mode === "plan" ? comparisonPlanMarkup(plan) : pyramidMarkup(plan.pyramid));
         article.scrollTop = 0;
       } catch (error) {
         if (current === revision) article.replaceChildren(node("p", error.message));
@@ -803,6 +962,7 @@ function initializeComparison(methods, createPairReview) {
   return async function load(batchId, focusedRun) {
     const current = ++loadRevision;
     revision += 1;
+    $("evaluation-first-benchmark").hidden = Boolean(batchId);
     const action = $("evaluation-pair-action");
     action.hidden = true;
     action.replaceChildren();
@@ -822,11 +982,19 @@ function initializeComparison(methods, createPairReview) {
       if (current !== loadRevision || benchmark.value !== batchId) return;
       batch = result;
       const rows = result.rows || [];
-      mode = rows.some(row => row.phase === "methods") ? "metrics" : "pyramid";
       available = rows.filter(row => row.status === "success" || row.status === "fallback");
+      mode = available.length ? "pyramid" : "metrics";
       const finished = available.filter(row => row.phase === "methods");
-      action.hidden = new Set(finished.filter(row => row.status === "success").map(row => row.approach)).size < 2;
-      if (!action.hidden) action.append(pairReviewAction("Create blind slide review", batchId, "", createPairReview));
+      if (finished.length) {
+        const compose = node("a", "Generate slides from saved plans");
+        const params = new URLSearchParams({evaluation: "", batch: batchId});
+        compose.href = `Engineering.html?${params}#plan-to-slides`;
+        action.append(compose);
+        action.hidden = false;
+      }
+      if (new Set(finished.filter(row => row.status === "success").map(row => row.approach)).size >= 2) {
+        action.append(pairReviewAction("Create blind slide review", batchId, "", createPairReview));
+      }
       const left = finished.find(row => row.approach === "embedding") || finished[0] || available[0];
       const right = finished.find(row => row.approach === "retrieval" && row.repeat === left?.repeat)
         || finished.find(row => row.approach !== left?.approach && row.repeat === left?.repeat)
@@ -904,11 +1072,18 @@ function addTopic(state) {
 }
 
 function refreshTopicOptions(batches) {
-  const choices = batches.filter(batch => batch.status === "finished").map(batch => [batch.id, benchmarkLabel(batch)]);
+  const finished = batches.filter(batch => batch.status === "finished");
+  const choices = finished.map(batch => [batch.id, benchmarkLabel(batch)]);
   for (const select of $("evaluation-topics").querySelectorAll("select")) {
     options(select, choices, "Choose a finished benchmark");
     select.dispatchEvent(new Event("change"));
   }
+  const blind = $("evaluation-blind-benchmark");
+  const eligible = finished.filter(batch => batch.methods?.length >= 2 && /\.(?:pptx?|pdf)$/i.test(batch.source_name));
+  options(blind, eligible.map(batch => [batch.id, benchmarkLabel(batch)]), "Choose a benchmark");
+  blind.disabled = !eligible.length;
+  $("evaluation-blind-empty").hidden = Boolean(eligible.length);
+  blind.dispatchEvent(new Event("change"));
 }
 
 function renderQuality(result, studyId, methods) {
@@ -938,7 +1113,7 @@ function renderQuality(result, studyId, methods) {
   }
 }
 
-function pairReviewAction(label, batchId, runId, onCreate) {
+function pairReviewAction(label, batchId, runId, onCreate, execution) {
   const area = node("div", undefined, "evaluation-actions");
   const feedback = node("span");
   feedback.setAttribute("role", "status");
@@ -950,6 +1125,7 @@ function pairReviewAction(label, batchId, runId, onCreate) {
   const create = button(label, async () => {
     const body = new FormData();
     if (runId) body.append("run_id", runId);
+    if (execution) body.append("execution", execution);
     if (original.files[0]) body.append("file", original.files[0]);
     create.disabled = true;
     feedback.textContent = "Creating slide review…";
@@ -1089,22 +1265,31 @@ async function showStudy(studyId, methods) {
   }
 }
 
-function initializeReviewSetup(state, methods) {
+function initializeReviewSetup(state, methods, createPairReview) {
   const form = $("evaluation-review-form");
   const studies = $("evaluation-study");
   const status = $("evaluation-review-status");
   const refresh = async selected => {
     const response = await request("/reviews");
-    options(studies, response.studies.map(study => [study.id, study.title]), "Choose a review");
+    options(studies, response.studies.map(study => [
+      study.id, `${study.title} · ${study.kind === "pairs" ? "Slide review" : "Checklist"}`,
+    ]), "Choose a review");
     for (const [index, study] of response.studies.entries()) studies.options[index + 1].dataset.kind = study.kind;
     studies.value = selected || studies.value || response.studies[0]?.id || "";
-    if (response.studies.length) $("evaluation-reviews").prepend($("evaluation-study-panel"));
     await showStudy(studies.value, methods);
   };
   state.openPairStudy = async id => {
     location.hash = "reviews";
     await refresh(id);
   };
+  const blind = $("evaluation-blind-benchmark");
+  const updateBlindAction = () => {
+    const actions = $("evaluation-blind-action");
+    actions.replaceChildren();
+    if (blind.value) actions.append(pairReviewAction("Create review", blind.value, "", createPairReview));
+  };
+  blind.addEventListener("change", updateBlindAction);
+  updateBlindAction();
   addTopic(state);
   $("evaluation-add-topic").addEventListener("click", () => addTopic(state));
   studies.addEventListener("change", () => showStudy(studies.value, methods));
@@ -1389,6 +1574,273 @@ async function startReviewer(token) {
   catch (error) { status.textContent = error.message; }
 }
 
+function initializeCompositionWorkspace(state, pyramidMethods, createPairReview) {
+  const form = $("composition-run-form");
+  const batch = form.elements.batch;
+  const planPicker = $("composition-plans");
+  const methods = $("composition-methods");
+  const submit = form.querySelector('button[type="submit"]');
+  const stop = $("composition-stop");
+  const edit = $("composition-edit");
+  const status = $("composition-status");
+  const progress = $("composition-progress");
+  const history = $("composition-history");
+  const results = $("composition-results");
+  const report = $("composition-report");
+  let revision = 0;
+  let plans = new Map();
+  let busy = false;
+  let rendered = "";
+  const sourceUrl = () => `/benchmarks/${batch.value}`;
+  const planUrl = id => `${sourceUrl()}/plan/${id}/composition`;
+  const matrixUrl = () => sourceUrl() + "/composition";
+  const running = job => ["queued", "running", "stopping"].includes(job.status);
+  const local = id => ["linear", "rules"].includes(id);
+  const checked = container => [...container.querySelectorAll("input:checked:not(:disabled)")].map(input => input.value);
+  const planLabel = id => {
+    const row = plans.get(id);
+    if (!row) return "Saved plan";
+    const repeats = [...plans.values()].filter(plan => plan.approach === row.approach).length > 1;
+    return runLabel(pyramidMethods, row) + (repeats ? ` · repeat ${row.repeat}` : "");
+  };
+
+  function hasModel(row) {
+    const provider = row.benchmark_provider;
+    const model = row.benchmark_model;
+    if (!state.compositionProviders.has(provider) || !model || model === "Local-only") return false;
+    if (provider === "openrouter") return Boolean(row.benchmark_endpoint && model.endsWith(":free"));
+    return provider !== "openrouter_paid" || Boolean(row.benchmark_endpoint && model === state.paidModel);
+  }
+
+  function sync() {
+    const selectedPlans = checked(planPicker).map(id => plans.get(id));
+    const configured = selectedPlans.length > 0 && selectedPlans.every(hasModel);
+    for (const input of methods.querySelectorAll("input")) input.disabled = !local(input.value) && !configured;
+    const selectedMethods = checked(methods);
+    const count = selectedPlans.length * selectedMethods.length;
+    $("composition-combination-count").textContent = count
+      ? `${selectedPlans.length} ${selectedPlans.length === 1 ? "plan" : "plans"} × ${selectedMethods.length} ${selectedMethods.length === 1 ? "composer" : "composers"} = ${count} ${count === 1 ? "PowerPoint" : "PowerPoints"}`
+      : "Select at least one plan and one composer.";
+    $("composition-model").textContent = configured
+      ? [...new Set(selectedPlans.map(row => [row.benchmark_model, row.benchmark_endpoint,
+        row.max_output_tokens && `${row.max_output_tokens.toLocaleString()} output tokens per request`]
+        .filter(Boolean).join(" · ")))].join(" / ")
+      : selectedPlans.length ? "Model based composers require a configured model on every selected plan." : "";
+    submit.disabled = busy || !count;
+    edit.disabled = busy;
+  }
+
+  function addChoice(container, value, label, selected) {
+    const check = node("input");
+    check.type = "checkbox";
+    check.value = value;
+    check.checked = selected;
+    const option = field(label, check);
+    option.classList.add("evaluation-inline");
+    option.prepend(check);
+    container.append(option);
+  }
+
+  async function refreshHistory(selected) {
+    const data = await request(matrixUrl());
+    const choices = data.matrices.map(item => [item.execution,
+      `${new Date(item.created_at).toLocaleString()} · ${item.plan_ids.length} ${item.plan_ids.length === 1 ? "plan" : "plans"} × ${item.methods.length} composers`]);
+    for (const item of data.legacy) {
+      choices.push([`${item.plan_id}/${item.execution}`, `${planLabel(item.plan_id)} · ${item.created_at
+        ? new Date(item.created_at).toLocaleString() : "Earlier slide benchmark"}`]);
+    }
+    options(history, choices);
+    if (selected && choices.some(([id]) => id === selected)) history.value = selected;
+    results.hidden = !choices.length;
+    return data;
+  }
+
+  function updateReport(job, groups, endpoint, legacy) {
+    busy = running(job);
+    sync();
+    batch.disabled = busy;
+    planPicker.inert = methods.inert = busy;
+    progress.hidden = stop.hidden = !busy;
+    const completed = job.completed ?? groups.reduce((sum, group) => sum + group.rows.length, 0);
+    progress.max = job.total || completed || 1;
+    progress.value = completed;
+    stop.disabled = job.status === "stopping";
+    const charge = openRouterCharge(groups.flatMap(group =>
+      group.paid_openrouter_attempts_without_cost == null ? group.rows : [group]));
+    status.textContent = [job.active_plan && planLabel(job.active_plan), jobMessage(job) || `Slide benchmark ${job.status}.`,
+      `${completed} of ${progress.max} results saved`, charge && `OpenRouter: ${charge}`].filter(Boolean).join(" · ");
+    const signature = JSON.stringify([job.execution, job.status, groups.map(group => group.rows.length)]);
+    if (rendered !== signature) {
+      rendered = signature;
+      const content = [];
+      if (!legacy && groups.some(group => group.rows.length)) {
+        const csv = node("a", "Download all results CSV");
+        csv.href = apiRoot + endpoint + "/results.csv";
+        content.push(csv);
+      }
+      for (const group of groups) {
+        const section = node("section", undefined, "evaluation-panel");
+        section.append(node("h3", planLabel(group.plan_id)));
+        if (group.rows.length) {
+          section.append(...compositionMarkup(group, planUrl(group.plan_id)));
+          if (!busy && group.current_layout && group.rows.filter(row => row.status === "success" && row.artifact).length >= 2) {
+            section.append(pairReviewAction("Create blind slide review", batch.value, group.plan_id,
+              createPairReview, group.execution));
+          }
+        } else {
+          section.append(node("p", group.message || "No results saved.", "muted"));
+        }
+        content.push(section);
+      }
+      report.replaceChildren(...content);
+    }
+    stop.onclick = async () => {
+      stop.disabled = true;
+      try {
+        const stopUrl = legacy ? planUrl(groups[0].plan_id) + "/stop?execution=" + job.execution : endpoint + "/stop";
+        await request(stopUrl, {method: "POST"});
+      } catch (error) {
+        status.textContent = error.message;
+      }
+    };
+  }
+
+  function loadSelections(job, legacyPlan) {
+    const selectedPlans = new Set(job.plan_ids || [legacyPlan]);
+    const selectedMethods = new Set(job.methods || job.rows?.map(row => row.method) || []);
+    for (const input of planPicker.querySelectorAll("input")) input.checked = selectedPlans.has(input.value);
+    if (selectedMethods.size) {
+      for (const input of methods.querySelectorAll("input")) input.checked = selectedMethods.has(input.value);
+    }
+    if (!checked(planPicker).length) {
+      const first = planPicker.querySelector("input");
+      if (first) first.checked = true;
+    }
+  }
+
+  async function show(selection, submission, prefill = false) {
+    const version = ++revision;
+    busy = true;
+    sync();
+    batch.disabled = history.disabled = true;
+    planPicker.inert = methods.inert = true;
+    rendered = "";
+    try {
+      if (submission) {
+        status.textContent = "Queueing slide benchmark…";
+        const created = await request(matrixUrl(), {method: "POST", body: submission});
+        selection = created.execution;
+        try { await refreshHistory(selection); }
+        catch { /* The new run can still be polled using its execution ID. */ }
+      }
+      const [id, legacyExecution] = selection.split("/");
+      const endpoint = legacyExecution ? planUrl(id) : matrixUrl() + "/" + id;
+      const pollUrl = legacyExecution ? endpoint + "?execution=" + legacyExecution : endpoint;
+      let received = false;
+      while (version === revision) {
+        let job;
+        try {
+          job = await request(pollUrl);
+        } catch (error) {
+          if ((!received && !submission) || (!error.connectionLost && ![502, 503, 504].includes(error.status))) throw error;
+          status.textContent = "Reconnecting to the slide benchmark…";
+          await new Promise(resolve => setTimeout(resolve, 2500));
+          continue;
+        }
+        if (version !== revision) return;
+        if (prefill && !received) loadSelections(job, legacyExecution ? id : null);
+        received = true;
+        updateReport(job, legacyExecution ? [{...job, plan_id: id}] : job.plans, endpoint, Boolean(legacyExecution));
+        if (!running(job)) break;
+        await new Promise(resolve => setTimeout(resolve, 1200));
+      }
+    } catch (error) {
+      if (version === revision) status.textContent = error.message;
+    } finally {
+      if (version === revision) {
+        busy = false;
+        batch.disabled = history.disabled = false;
+        planPicker.inert = methods.inert = false;
+        progress.hidden = stop.hidden = true;
+        sync();
+      }
+    }
+  }
+
+  async function selectBatch(selectedPlan) {
+    const version = ++revision;
+    planPicker.replaceChildren();
+    methods.replaceChildren();
+    results.hidden = progress.hidden = stop.hidden = true;
+    submit.disabled = true;
+    report.replaceChildren();
+    if (!batch.value) return;
+    status.textContent = "Loading saved plans…";
+    try {
+      const data = await request(sourceUrl());
+      if (version !== revision) return;
+      plans = new Map(data.rows.filter(row => row.phase === "methods" && ["success", "fallback"].includes(row.status))
+        .map(row => [row.run_id, row]));
+      const initial = plans.has(selectedPlan) ? selectedPlan : plans.keys().next().value;
+      for (const [id] of plans) addChoice(planPicker, id, planLabel(id), id === initial);
+      const saved = await refreshHistory();
+      if (version !== revision) return;
+      const defaults = initial && hasModel(plans.get(initial)) ? ["rules", "teaching"] : ["linear", "rules"];
+      for (const [id, label] of Object.entries(saved.methods_available)) {
+        addChoice(methods, id, label, defaults.includes(id));
+      }
+      status.textContent = plans.size ? "" : "This benchmark has no usable saved plans.";
+      sync();
+      if (history.value) await show(history.value, undefined, !selectedPlan);
+    } catch (error) {
+      if (version === revision) status.textContent = error.message;
+    }
+  }
+
+  batch.addEventListener("change", () => selectBatch());
+  planPicker.addEventListener("change", sync);
+  methods.addEventListener("change", sync);
+  history.addEventListener("change", () => show(history.value, undefined, true));
+  edit.addEventListener("click", () => {
+    (planPicker.querySelector("input:checked") || batch).focus();
+  });
+
+  async function launch(planIds, selected, feedback) {
+    if (busy || !planIds.length || !selected.length) return;
+    const missing = planIds.filter(id => !plans.has(id));
+    const needsModel = selected.some(id => !local(id));
+    if (missing.length || (needsModel && planIds.some(id => !hasModel(plans.get(id))))) {
+      feedback.hidden = false;
+      feedback.textContent = missing.length
+        ? "A saved input plan is unavailable. Choose the plans to use in the run form."
+        : "One or more saved plans lack a configured model. Check the provider or choose local composers in the run form.";
+      return;
+    }
+    let approval;
+    if (needsModel && planIds.some(id => plans.get(id).benchmark_provider === "openrouter_paid")) {
+      approval = await requestPaidApproval();
+      if (approval === null) return;
+    }
+    for (const input of planPicker.querySelectorAll("input")) input.checked = planIds.includes(input.value);
+    for (const input of methods.querySelectorAll("input")) input.checked = selected.includes(input.value);
+    await show("", {plan_ids: planIds, methods: selected, approval});
+  }
+
+  form.addEventListener("submit", event => {
+    event.preventDefault();
+    launch(checked(planPicker), checked(methods), status);
+  });
+  return (selectedBatch, selectedPlan) => {
+    const batches = state.batches.filter(item => !running(item) && (item.completed == null || item.completed > 0));
+    const previous = batch.value;
+    options(batch, batches.map(item => [item.id, benchmarkLabel(item)]));
+    if (batches.some(item => item.id === (selectedBatch || previous))) batch.value = selectedBatch || previous;
+    $("composition-empty").hidden = Boolean(batches.length);
+    form.hidden = !batches.length;
+    if (batches.length) selectBatch(selectedPlan);
+  };
+}
+
 export async function startEvaluation(methods, token) {
   $("engineering-home").hidden = true;
   document.body.dataset.evaluationMode = token ? "reviewer" : "owner";
@@ -1396,25 +1848,39 @@ export async function startEvaluation(methods, token) {
     await startReviewer(token);
     return;
   }
-  $("engineering-heading").textContent = "Evaluation";
-  $("engineering-description").textContent = "Run benchmarks and review how well each plan teaches the source material.";
+  $("engineering-heading").textContent = "Benchmarks & reviews";
+  document.title = "Benchmarks & reviews · DECKLY";
   $("engineering-links").querySelector('[aria-current="page"]')?.removeAttribute("aria-current");
   $("evaluation-link").setAttribute("aria-current", "page");
   $("evaluation-workspace").hidden = false;
   const state = {batches: []};
   const status = $("evaluation-load-status");
   const report = $("evaluation-report");
-  const compare = initializeComparison(methods, async (batchId, body) => {
+  const createPairReview = async (batchId, body) => {
     const study = await request(`/benchmarks/${batchId}/pair-review`, {method: "POST", body});
     await state.openPairStudy(study.id);
-  });
+  };
+  const compare = initializeComparison(methods, createPairReview);
+  const loadComposition = initializeCompositionWorkspace(state, methods, createPairReview);
+  let compositionLoaded = false;
   const nav = [...document.querySelectorAll(".evaluation-nav a")];
   const tab = () => {
-    const view = ["#reviews", "#benchmarks"].includes(location.hash) ? location.hash : "#compare";
+    const view = ["#reviews", "#benchmarks", "#plan-to-slides"].includes(location.hash) ? location.hash : "#compare";
     $("evaluation-reviews").hidden = view !== "#reviews";
     $("evaluation-benchmarks").hidden = view !== "#benchmarks";
     $("evaluation-comparison").hidden = view !== "#compare";
-    $("engineering-description").hidden = view === "#compare";
+    $("evaluation-composition").hidden = view !== "#plan-to-slides";
+    if (view === "#plan-to-slides" && !compositionLoaded) {
+      const params = new URLSearchParams(location.search);
+      compositionLoaded = true;
+      loadComposition(params.get("batch"), params.get("run"));
+    }
+    $("engineering-description").textContent = {
+      "#benchmarks": "Compare generation methods on the same deck and model.",
+      "#plan-to-slides": "Compare how different methods turn the same saved plan into PowerPoint slides.",
+      "#compare": "Open a saved benchmark to compare questions, slides, and run metrics.",
+      "#reviews": "Share a blind slide comparison and track responses.",
+    }[view];
     for (const link of nav) {
       if (link.hash === view) link.setAttribute("aria-current", "page");
       else link.removeAttribute("aria-current");
@@ -1423,7 +1889,8 @@ export async function startEvaluation(methods, token) {
   const reload = async (selected, focusedRun) => {
     const {benchmarks} = await request("/benchmarks");
     state.batches = benchmarks;
-    options(report, benchmarks.filter(batch => !["queued", "running"].includes(batch.status))
+    compositionLoaded = false;
+    options(report, benchmarks.filter(batch => !["queued", "running", "stopping"].includes(batch.status))
       .map(batch => [batch.id, benchmarkLabel(batch)]));
     if (selected && [...report.options].some(option => option.value === selected)) report.value = selected;
     refreshTopicOptions(benchmarks);
@@ -1433,16 +1900,43 @@ export async function startEvaluation(methods, token) {
     const runStatus = $("evaluation-run-status");
     const progress = $("evaluation-progress");
     const submit = $("evaluation-run-form").querySelector('button[type="submit"]');
+    const stop = $("evaluation-stop-run");
     submit.disabled = true;
+    stop.hidden = false;
+    stop.disabled = false;
+    stop.textContent = "Stop run";
+    stop.onclick = async () => {
+      stop.disabled = true;
+      stop.textContent = "Stopping…";
+      runStatus.textContent = "Stop requested. Cancelling before the next safe stop point…";
+      try {
+        await request(`/benchmarks/${id}/stop`, {method: "POST"});
+      } catch (error) {
+        stop.disabled = false;
+        stop.textContent = "Stop run";
+        runStatus.textContent = `Could not request stop. ${error.message}`;
+      }
+    };
     progress.hidden = false;
     try {
       for (;;) {
-        const job = await request("/benchmarks/" + id);
-        runStatus.textContent = jobMessage(job);
+        let job;
+        try {
+          job = await request("/benchmarks/" + id);
+        } catch (error) {
+          if (!error.connectionLost && ![502, 503, 504].includes(error.status)) throw error;
+          runStatus.textContent = "Connection lost. Reconnecting to check benchmark progress…";
+          await new Promise(resolve => setTimeout(resolve, 2500));
+          continue;
+        }
+        const tokenLimit = job.provider === "openrouter_paid" && job.max_output_tokens
+          ? ` · ${job.max_output_tokens.toLocaleString()} output tokens per request` : "";
+        runStatus.textContent = jobMessage(job) + tokenLimit;
         progress.max = job.total || 1;
         progress.value = job.completed || 0;
-        if (!["queued", "running"].includes(job.status)) {
-          if (job.status === "finished" && location.hash === "#benchmarks") location.hash = "compare";
+        if (!["queued", "running", "stopping"].includes(job.status)) {
+          if ((job.status === "finished" || (job.status === "interrupted" && job.rows?.length))
+              && location.hash === "#benchmarks") location.hash = "compare";
           break;
         }
         await new Promise(resolve => setTimeout(resolve, 1200));
@@ -1451,20 +1945,24 @@ export async function startEvaluation(methods, token) {
     } finally {
       submit.disabled = false;
       progress.hidden = true;
+      stop.hidden = true;
+      stop.onclick = null;
     }
   };
   try {
     const config = await request("/config");
+    state.compositionProviders = new Set(config.providers.map(provider => provider.id));
+    state.paidModel = config.providers.find(provider => provider.id === "openrouter_paid")?.model;
     const params = new URLSearchParams(location.search);
     await reload(params.get("batch"), params.get("run"));
     initializeBenchmarkForm(state, methods, config);
-    const loadReviews = initializeReviewSetup(state, methods);
+    const loadReviews = initializeReviewSetup(state, methods, createPairReview);
     report.addEventListener("change", () => compare(report.value));
     window.addEventListener("hashchange", tab);
     status.hidden = true;
     tab();
     await loadReviews;
-    const pending = state.batches.find(batch => ["queued", "running"].includes(batch.status));
+    const pending = state.batches.find(batch => ["queued", "running", "stopping"].includes(batch.status));
     if (pending) state.watch(pending.id).catch(error => { $("evaluation-run-status").textContent = error.message; });
   } catch (error) { status.textContent = error.message; }
 }

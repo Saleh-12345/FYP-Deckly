@@ -5,15 +5,15 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Sign in · DECKLY</title>
   <link rel="stylesheet" href="style.css">
-  <script src="https://accounts.google.com/gsi/client" async defer></script>
 </head>
 <body data-page="login">
   <main class="auth">
     <section class="auth-brand"><h1>DECKLY</h1></section>
     <section class="auth-card">
-      <div class="auth-tabs" role="tablist">
-        <button type="button" role="tab" id="tab-in" aria-selected="true">Sign in</button>
-        <button type="button" role="tab" id="tab-up" aria-selected="false">Create account</button>
+      <p class="auth-purpose">Sign in to create decks and access your saved work.</p>
+      <div class="auth-tabs" role="group" aria-label="Account access">
+        <button type="button" id="tab-in" aria-pressed="true">Sign in</button>
+        <button type="button" id="tab-up" aria-pressed="false">Create account</button>
       </div>
       <form id="auth-form">
         <label id="name-row" hidden>Name <input id="name" autocomplete="name"></label>
@@ -22,8 +22,7 @@
         <p id="auth-error" class="auth-error" role="alert"></p>
         <button id="submit" class="auth-go" type="submit">Sign in</button>
       </form>
-      <div id="google-block"><p class="muted">or</p><div id="google"></div></div>
-      <p id="google-note" class="muted" hidden>Google sign-in turns on when GOOGLE_CLIENT_ID is set in .env.</p>
+      <div id="google-block" hidden><p class="muted">or</p><div id="google"></div></div>
     </section>
   </main>
   <script src="app.js"></script>

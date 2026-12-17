@@ -57,6 +57,11 @@ def _wrap(text, font, width, *, preserve_spaces=False):
     return lines
 
 
+def fits_text(text, width, height, size, *, bold=False):
+    lines = _wrap(str(text), _font(size, bold, FONT), width * 72 * 4 * .96)
+    return len(lines) <= max(1, int((height * 72 - 2) / (size * 1.25)))
+
+
 def fitted_text(slide, text, box, size, *, minimum=None, color=INK, bold=False, align=None, font_name=FONT):
     """Fit measured lines in a fixed box and mark the rare visible truncation."""
     left, top, width, height = box

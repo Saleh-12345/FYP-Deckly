@@ -47,6 +47,26 @@ function el(tag, cls, text) {
   return node;
 }
 
+function storyMapMarkup(graph, withParent) {
+  const map = el("div", "story-map");
+  const flow = el("div", "story-map-flow");
+  if (withParent) {
+    const parent = el("div", "story-node parent");
+    parent.append(el("span", "story-node-label", "Supports"), document.createTextNode(graph.parent));
+    const link = el("div", "story-link");
+    link.append(el("span", "", graph.link), el("b", "", "↓"));
+    flow.append(parent, link);
+  }
+  const claim = el("div", "story-node claim", graph.claim);
+  const parts = el("div", "story-map-parts");
+  (graph.parts || []).forEach((part) => parts.append(el("div", "story-part", part)));
+  flow.append(claim);
+  if (graph.parts?.length) flow.append(parts);
+  else if (graph.return) flow.append(el("div", "story-node consequence", graph.return));
+  map.append(flow);
+  return map;
+}
+
 /* Settings and the last result are kept in this browser so both pages can share them. */
 function store(key, value) {
   try {
@@ -64,7 +84,9 @@ function saveResult(data, savedId) {
     slides: data.lesson_slides || data.slides || [],
     visuals: data.visuals || [],
     pyramid: data.pyramid,
-    lessonRevision: 3,
+    lessonRevision: 5,
+    billing: paidCharge(data.meta?.metrics),
+    reviewNotes: data.meta?.composition_review_notes,
   };
   try {
     sessionStorage.setItem("cne:result", JSON.stringify(result));
@@ -107,14 +129,28 @@ function initHistoryPicker() {
   const toggle = $("toggle-history"), panel = $("previous-uploads");
   if (!select || !button || !status) return;
 
-  if (toggle && panel) toggle.addEventListener("click", () => {
-    const open = panel.hidden;
-    panel.hidden = !open;
-    toggle.setAttribute("aria-expanded", String(open));
-    toggle.textContent = open ? "Hide previous uploads" : "Previous uploads";
-    if (open) panel.scrollIntoView({ behavior: "smooth", block: "start" });
-    else toggle.scrollIntoView({ behavior: "smooth", block: "center" });
-  });
+  if (toggle && panel) {
+    function showSavedDecks(open) {
+      panel.hidden = !open;
+      toggle.setAttribute("aria-expanded", String(open));
+      toggle.textContent = open ? "Hide saved decks" : "Browse saved decks";
+      const current = open ? $("saved-decks-link") : $("create-deck-link");
+      document.querySelector('.nav-links [aria-current="page"]')?.removeAttribute("aria-current");
+      current?.setAttribute("aria-current", "page");
+      if (open) panel.scrollIntoView({block: "start"});
+    }
+    const followSavedLink = () => {
+      if (location.hash === "#previous-uploads") showSavedDecks(true);
+    };
+    window.addEventListener("hashchange", followSavedLink);
+    followSavedLink();
+    toggle.addEventListener("click", () => {
+      if (!panel.hidden && location.hash === "#previous-uploads") {
+        history.replaceState(null, "", location.pathname + location.search);
+      }
+      showSavedDecks(panel.hidden);
+    });
+  }
 
   fetch("api/history")
     .then((response) => {
@@ -140,27 +176,8 @@ function initHistoryPicker() {
     });
 
   select.addEventListener("change", () => { button.disabled = !select.value; });
-  button.addEventListener("click", async () => {
-    if (!select.value) return;
-    button.disabled = true;
-    status.textContent = "Opening saved slides…";
-    try {
-      const response = await fetch("api/history/" + encodeURIComponent(select.value));
-      const data = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(data.detail || "Could not open those saved slides.");
-      if (page === "engineering") {
-        showRun(data);
-        status.textContent = "Breakdown loaded.";
-        button.disabled = false;
-        $("run-info").scrollIntoView({ behavior: "smooth", block: "start" });
-        return;
-      }
-      saveResult(data, select.value);
-      window.location.assign("result.html");
-    } catch (error) {
-      status.textContent = error.message || "Could not open saved slides.";
-      button.disabled = !select.value;
-    }
+  button.addEventListener("click", () => {
+    if (select.value) location.assign("result.html?run=" + encodeURIComponent(select.value));
   });
 }
 
@@ -169,11 +186,37 @@ function initHistoryPicker() {
 function initHome() {
   const form = $("form"), fileInput = $("file"), drop = $("drop"), runBtn = $("run"), statusEl = $("status");
   const pendingKey = "cne:pending-deck";
+  const provider = $("home-provider");
+  const approval = $("home-approval");
+  const composer = $("home-composer");
+  let paidAvailable = false;
+  function syncPaid() {
+    provider.disabled = composer.disabled = getMethod() === "local";
+    const paid = !provider.disabled && provider.value === "openrouter_paid";
+    $("home-paid-approval").hidden = approval.disabled = !paid || !paidAvailable;
+    approval.required = paid && paidAvailable;
+    const help = $("home-paid-help");
+    help.hidden = !paid;
+    help.textContent = paidAvailable ? "This run uses OpenRouter credits."
+      : "Add OPENROUTER_PAID_API_KEY to the server’s .env file, then reload this page.";
+  }
+  provider.addEventListener("change", syncPaid);
+  fetch("api/health").then(response => response.json()).then(data => {
+    paidAvailable = Boolean(data.providers?.openrouter_paid);
+    $("home-provider-options").hidden = false;
+    syncPaid();
+  }).catch(() => {});
   initHistoryPicker();
   const method = getMethod();
+  const showMethod = value => { $("generation-summary").textContent = "Generation method · " + METHODS[value]; };
+  showMethod(METHODS[method] ? method : "hybrid");
   document.querySelectorAll('#home-methods input[name="approach"]').forEach((radio) => {
     radio.checked = radio.value === method;
-    radio.addEventListener("change", () => store("cne:method", radio.value));
+    radio.addEventListener("change", () => {
+      store("cne:method", radio.value);
+      showMethod(radio.value);
+      syncPaid();
+    });
   });
 
   const setStatus = (text, isError = false) => {
@@ -196,7 +239,9 @@ function initHome() {
       const elapsed = Math.round((Date.now() - pending.started) / 1000);
       const retry = last?.retry_at ? Math.max(0, Math.ceil(last.retry_at - Date.now() / 1000)) : null;
       const message = disconnected ? "Reconnecting. The deck may still be processing…" : last?.message || "Processing slides…";
-      setStatus(message + (retry > 0 && !disconnected ? ` Retrying in ${retry}s.` : "") + ` · ${elapsed}s elapsed`);
+      const charge = !disconnected ? paidCharge(last) : "";
+      setStatus([message + (retry > 0 && !disconnected ? ` Retrying in ${retry}s.` : "") + ` · ${elapsed}s elapsed`, charge]
+        .filter(Boolean).join(" · "));
     };
     runBtn.disabled = true;
     tick();
@@ -216,7 +261,8 @@ function initHome() {
           if (!response.ok || !["queued", "running"].includes(last.status)) {
             try { sessionStorage.removeItem(pendingKey); } catch {}
             if (last.status === "finished") return openResult(pending.duplicate, pending.id);
-            throw new Error(last.message || last.detail || "Could not find this deck job.");
+            throw new Error([last.message || last.detail || "Could not find this deck job.",
+              paidCharge(last)].filter(Boolean).join(" "));
           }
         }
         tick();
@@ -230,7 +276,8 @@ function initHome() {
 
   function showFile(file) {
     $("drop-title").textContent = file ? file.name : "Upload a file";
-    $("drop-hint").textContent = file ? (file.size / 1048576).toFixed(1) + " MB · ready to upload · click to change" : "or drag it here";
+    $("drop-hint").textContent = file ? (file.size / 1048576).toFixed(1) + " MB · Choose another file to replace it"
+      : "Drag or choose a PowerPoint, PDF, or Word file";
     drop.classList.toggle("has-file", !!file);
   }
   fileInput.addEventListener("change", () => showFile(fileInput.files[0]));
@@ -258,6 +305,14 @@ function initHome() {
     const body = new FormData();
     body.append("file", file);
     body.append("approach", getMethod());
+    body.append("composer", getMethod() === "local" ? "rules" : composer.value);
+    const paid = !provider.disabled && provider.value === "openrouter_paid";
+    if (paid) {
+      if (!paidAvailable) return setStatus("Add the paid OpenRouter key before running.", true);
+      body.append("provider", provider.value);
+      body.append("approval", approval.value);
+      approval.value = "";
+    }
     runBtn.disabled = true;
     setStatus("Uploading deck…");
     try {
@@ -273,7 +328,7 @@ function initHome() {
       if (!check.ok) throw new Error(duplicateResult.detail || "Could not check whether this deck was uploaded before.");
       const duplicate = duplicateResult.duplicate === true;
       let res = await fetch("api/deck-jobs", {method: "POST", body});
-      if ([404, 405].includes(res.status)) res = await fetch("api/run", {method: "POST", body});
+      if (!paid && [404, 405].includes(res.status)) res = await fetch("api/run", {method: "POST", body});
       if (res.status === 401) return location.replace(loginUrl());
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.detail || "The server returned an error (" + res.status + ").");
@@ -307,6 +362,13 @@ function fileExtension(name) {
   return index < 0 ? "" : name.slice(index).toLowerCase();
 }
 
+function paidCharge(metrics) {
+  if (metrics?.paid_openrouter_attempts_without_cost == null) return "";
+  if (metrics.paid_openrouter_cost_usd == null) return "OpenRouter charge unavailable.";
+  const partial = metrics.paid_openrouter_attempts_without_cost ? "Reported subtotal" : "OpenRouter charge";
+  return `${partial} · PKR ${metrics.paid_openrouter_cost_pkr.toFixed(4)} (USD ${metrics.paid_openrouter_cost_usd.toFixed(6)})`;
+}
+
 async function initResult() {
   const resultParams = new URLSearchParams(location.search);
   if (resultParams.get("uploaded") === "success") {
@@ -320,19 +382,34 @@ async function initResult() {
   try {
     const idFromJob = resultParams.get("run");
     data = demo ? DEMO : idFromJob ? {runId: idFromJob} : JSON.parse(sessionStorage.getItem("cne:result") || "null");
-    if (!demo && data?.runId && (!data.slides || data.lessonRevision !== 3)) {
+    if (!demo && data?.runId && (!data.slides || data.lessonRevision !== 5)) {
       const id = data.runId;
       const response = await fetch(`api/history/${encodeURIComponent(id)}`);
       if (response.ok) {
         const saved = await response.json();
         saveResult(saved, id);
-        data = {runId: id, slides: saved.lesson_slides || saved.slides, visuals: saved.visuals, pyramid: saved.pyramid};
+        data = {runId: id, slides: saved.lesson_slides || saved.slides, visuals: saved.visuals, pyramid: saved.pyramid,
+          billing: paidCharge(saved.meta?.metrics), reviewNotes: saved.meta?.composition_review_notes};
+        if (saved.source_name) $("study-deck-heading").textContent = saved.source_name;
       }
     }
   } catch {
     data = null;
   }
   const slides = data?.slides || [];
+  if (data?.billing) {
+    $("result-billing").textContent = data.billing;
+    $("result-billing").hidden = false;
+  }
+  if (data?.reviewNotes?.length) {
+    const review = $("result-review-notes");
+    review.querySelector("summary").textContent = `Review notes (${data.reviewNotes.length})`;
+    const list = review.querySelector("ul");
+    for (const item of data.reviewNotes) {
+      list.append(el("li", "", `${item.slide ? `Slide ${item.slide}` : `Chapter ${item.chapter}`} · ${item.message}`));
+    }
+    review.hidden = false;
+  }
   if (!slides.length) {
     $("result-empty").hidden = false;
     return;
@@ -345,9 +422,14 @@ async function initResult() {
     const download = $("download-powerpoint");
     download.href = `api/history/${encodeURIComponent(data.runId)}/powerpoint`;
     download.hidden = false;
+    const runDetails = $("open-run-details");
+    runDetails.href = "Engineering.html?run=" + encodeURIComponent(data.runId);
+    runDetails.hidden = false;
   }
 
   const visualsById = Object.fromEntries((data.visuals || []).map((visual) => [visual.id, visual]));
+  const exampleMarkup = slides.some(slide => slide.worked_example)
+    ? (await import("./worked_example.js")).workedExampleMarkup : null;
   let currentSlide = 0;
 
   function renderSlide() {
@@ -364,28 +446,42 @@ async function initResult() {
     $("next-slide").disabled = currentSlide === slides.length - 1;
     const body = $("slide-content");
     body.replaceChildren();
-    (slide.content || []).forEach((item) => {
-      const block = el("div", "slide-content-block");
-      if (item.label) block.append(el("strong", "", item.label), document.createElement("br"));
-      if (item.format === "code") {
-        const code = document.createElement("pre");
-        code.style.overflowX = "auto";
-        code.append(el("code", "", item.text || ""));
-        block.append(code);
-      } else if (item.text) {
-        block.append(document.createTextNode(item.text));
-      }
-      (item.visual_ids || []).forEach((id) => {
-        const visual = visualsById[id];
-        if (!visual) return;
-        const img = document.createElement("img");
-        img.className = "slide-visual";
-        img.src = visual.data_url;
-        img.alt = "Lecture diagram or image";
-        block.append(img);
+    if (slide.worked_example) body.append(exampleMarkup(slide.worked_example));
+    if (slide.hypothetical) body.append(el("p", "muted", "Hypothetical scenario"));
+    if (slide.takeaway) body.append(el("p", "slide-setup", slide.takeaway));
+    if (slide.overview) body.append(storyMapMarkup(slide.overview, false));
+    if (slide.bridge) body.append(storyMapMarkup(slide.bridge, true));
+    if (slide.choices?.length) {
+      const choices = el("ul");
+      for (const choice of slide.choices) choices.append(el("li", "", choice));
+      body.append(choices);
+    }
+    if (slide.content?.length) {
+      const points = el("div", "slide-content-points");
+      slide.content.forEach((item) => {
+        const block = el("div", "slide-content-block");
+        if (item.label) block.append(el("strong", "", item.label), document.createElement("br"));
+        if (["code", "model"].includes(item.format)) {
+          const code = document.createElement("pre");
+          code.style.overflowX = "auto";
+          code.append(el("code", "", item.text || ""));
+          block.append(code);
+        } else if (item.text) {
+          block.append(document.createTextNode(item.text));
+        }
+        (item.visual_ids || []).forEach((id) => {
+          const visual = visualsById[id];
+          if (!visual) return;
+          const img = document.createElement("img");
+          img.className = "slide-visual";
+          img.src = visual.data_url;
+          img.alt = "Lecture diagram or image";
+          block.append(img);
+        });
+        points.append(block);
       });
-      body.append(block);
-    });
+      body.append(points);
+    }
     if (slide.notes?.length) {
       const details = document.createElement("details");
       details.append(el("summary", "", "Speaker notes"));
@@ -454,9 +550,8 @@ function showRun(data) {
 
   if (m.metrics) {
     const metrics = m.metrics;
-    const box = el("div");
-    box.append(el("dt", "", "Cost and time metrics"));
-    box.append(el("dd", "", JSON.stringify({
+    $("raw-run-metrics").hidden = false;
+    $("raw-run-metrics-json").textContent = JSON.stringify({
       requests: metrics.request_count, failed: metrics.failed_requests,
       input_tokens: metrics.input_tokens, output_tokens: metrics.output_tokens,
       avg_seconds_per_request: metrics.avg_seconds_per_request,
@@ -466,8 +561,7 @@ function showRun(data) {
       rate_limit_wait_seconds: metrics.rate_limit_wait_seconds, retry_wait_seconds: metrics.retry_wait_seconds,
       successful_request_seconds: metrics.successful_request_seconds, failed_request_seconds: metrics.failed_request_seconds,
       planner: metrics.planner, bottleneck: metrics.bottleneck, stages: metrics.stages,
-    }, null, 2)));
-    meta.append(box);
+    }, null, 2);
   }
 
   const summary = $("summary");
@@ -498,7 +592,7 @@ function showRun(data) {
   if (data.pyramid) pyramid.append(buildNode(data.pyramid, true));
 
   $("run-info").hidden = false;
-  $("empty").hidden = true;
+  $("run-empty").hidden = true;
 }
 
 async function showProviders() {
@@ -514,23 +608,33 @@ async function showProviders() {
   }
 }
 
-function initEngineering() {
-  initHistoryPicker();
-  const current = getMethod();
-  document.querySelectorAll('input[name="approach"]').forEach((r) => {
-    r.checked = r.value === current;
-    r.addEventListener("change", () => store("cne:method", r.value));
-  });
+async function initEngineering() {
+  let runId = new URLSearchParams(location.search).get("run");
+  if (!runId) {
+    try { runId = JSON.parse(sessionStorage.getItem("cne:result"))?.runId; } catch {}
+  }
+  if (!runId) return;
 
-  $("run-info").hidden = true;
-  $("empty").hidden = false;
-  showProviders();
+  const status = $("history-status");
+  status.textContent = "Loading run details…";
+  try {
+    const response = await fetch("api/history/" + encodeURIComponent(runId));
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.detail || "Could not load this run.");
+    if (data.source_name) $("engineering-description").textContent = data.source_name;
+    showRun(data);
+    $("advanced-diagnostics").addEventListener("toggle", event => {
+      if (event.currentTarget.open && !$("providers").hasChildNodes()) showProviders();
+    });
+  } catch (error) {
+    status.textContent = error.message;
+  }
 }
 
 /* ====================== Accounts ====================== */
 
 const loginUrl = () => "login.html?next=" + encodeURIComponent(
-  (location.pathname.split("/").pop() || "index.html") + (evaluationMode ? "?evaluation" : ""));
+  (location.pathname.split("/").pop() || "index.html") + location.search + location.hash);
 
 /* Every page except login needs a signed-in user. Adds a Sign out link to the nav. */
 async function requireLogin() {
@@ -557,12 +661,12 @@ async function requireLogin() {
 async function initLogin() {
   let mode = "in";
   const next = new URLSearchParams(location.search).get("next") || "";
-  const target = /^[\w-]+\.html$/.test(next) || next === "Engineering.html?evaluation" ? next : "index.html";
+  const target = /^(?:index|result|Engineering)\.html(?:[?#].*)?$/.test(next) ? next : "index.html";
 
   const setMode = (m) => {
     mode = m;
-    $("tab-in").setAttribute("aria-selected", String(m === "in"));
-    $("tab-up").setAttribute("aria-selected", String(m === "up"));
+    $("tab-in").setAttribute("aria-pressed", String(m === "in"));
+    $("tab-up").setAttribute("aria-pressed", String(m === "up"));
     $("name-row").hidden = m === "in";
     $("submit").textContent = m === "in" ? "Sign in" : "Create account";
     $("password").autocomplete = m === "in" ? "current-password" : "new-password";
@@ -590,26 +694,60 @@ async function initLogin() {
   });
 
   const cfg = await fetch("api/auth/config").then((r) => r.json()).catch(() => ({}));
-  if (!cfg.google_client_id) {
-    $("google-block").hidden = true;
-    $("google-note").hidden = false;
-    return;
+  if (cfg.google_client_id) {
+    // Only the legacy server can enable Google sign-in.
+    const script = document.createElement("script");
+    script.src = "https://accounts.google.com/gsi/client";
+    script.async = true;
+    script.onload = () => {
+      if (!window.google) return;
+      google.accounts.id.initialize({
+        client_id: cfg.google_client_id,
+        callback: result => send("api/auth/google", {credential: result.credential}),
+      });
+      $("google-block").hidden = false;
+      google.accounts.id.renderButton($("google"), {theme: "outline", size: "large", width: 280, text: "continue_with"});
+    };
+    document.head.append(script);
   }
-  const draw = () => {
-    if (!window.google) return setTimeout(draw, 200);
-    google.accounts.id.initialize({
-      client_id: cfg.google_client_id,
-      callback: (r) => send("api/auth/google", { credential: r.credential }),
-    });
-    google.accounts.id.renderButton($("google"), { theme: "outline", size: "large", width: 280, text: "continue_with" });
-  };
-  draw();
+}
+
+function showBillingTotal() {
+  const header = document.querySelector("header.hero > .wrap");
+  if (!header) return;
+  const total = el("p", "", "");
+  total.hidden = true;
+  header.append(total);
+  let timer;
+  async function refresh() {
+    clearTimeout(timer);
+    if (document.hidden) return;
+    try {
+      const response = await fetch("api/billing/total", {cache: "no-store"});
+      if (!response.ok) return;
+      const spend = await response.json();
+      const value = spend.pkr.toLocaleString("en", {minimumFractionDigits: 2, maximumFractionDigits: 4});
+      const amount = el("strong", "", `PKR ${value}`);
+      total.replaceChildren(document.createTextNode("Total Deckly OpenRouter spend · "), amount);
+      if (spend.attempts_without_charge) {
+        total.append(` · ${spend.attempts_without_charge} attempts without a reported charge`);
+      }
+      total.hidden = false;
+    } catch {
+      // Keep the last reported total while the app reconnects.
+    } finally {
+      if (!document.hidden) timer = setTimeout(refresh, 5000);
+    }
+  }
+  document.addEventListener("visibilitychange", refresh);
+  refresh();
 }
 
 const evaluationMode = page === "engineering" && new URLSearchParams(location.search).has("evaluation");
 const reviewerToken = page === "engineering" ? new URLSearchParams(location.hash.slice(1)).get("review") : null;
 const pairInvite = page === "engineering" ? new URLSearchParams(location.hash.slice(1)).get("pairs") : null;
-const openEvaluation = () => import("./evaluation.js").then(module => module.startEvaluation(METHODS, reviewerToken));
+const openEvaluation = () => import("./evaluation.js?v=pyramid")
+  .then(module => module.startEvaluation(METHODS, reviewerToken));
 
 if (page === "engineering") {
   window.addEventListener("hashchange", () => {
@@ -623,6 +761,7 @@ else if (pairInvite) import("./pair_review.js").then(module => module.startPairR
 else if (reviewerToken) openEvaluation();
 else requireLogin().then((ok) => {
   if (!ok) return;
+  showBillingTotal();
   if (page === "home") initHome();
   if (page === "result") initResult();
   if (page === "engineering") {

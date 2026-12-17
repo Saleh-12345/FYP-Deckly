@@ -14,14 +14,14 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from app import accounts, llm
-from app.evaluation_api import benchmark_outputs, build_router, read_json, restore_saved_slides, write_json
+from app.evaluation_api import approve_paid_run, benchmark_outputs, build_router, read_json, restore_saved_slides, write_json
 from app.local_guest import GUEST_EMAIL, is_direct_local, local_guest
 from app.llm import LLMError, providers_status
-from app.metrics import save_metrics, summarize, with_latency_breakdown
+from app.metrics import paid_openrouter_cost, recorded_paid_spend, save_metrics, summarize, with_latency_breakdown
 from app.pipeline.extract import SUPPORTED_EXTENSIONS
 from app.pipeline.run_deck import NotBuilt, run_deck, study_slides
 from app.pptx_export import powerpoint_download
-from app.slide_composition import compose, lesson_cards
+from app.slide_composition import METHODS as SLIDE_METHODS, compose, lesson_cards
 
 ROOT = Path(__file__).resolve().parent.parent
 UPLOADS = ROOT / "data" / "uploads"
@@ -228,8 +228,9 @@ def _saved_result(run_id: str, user):
 
 
 def _with_lesson(result):
-    scenes, _ = compose(result, "rules", {})
-    return {**result, "lesson_slides": lesson_cards(scenes, include_notes=True)}
+    scenes = result.get("authored_scenes") or compose(result, "rules", {})[0]
+    payload = {key: value for key, value in result.items() if key != "authored_scenes"}
+    return {**payload, "lesson_slides": lesson_cards(scenes, include_notes=True)}
 
 
 @app.get("/api/history/{run_id}")
@@ -262,13 +263,26 @@ def save_upload(file):
     return run_id, path, source_name, source_hash.hexdigest()
 
 
-def transform_upload(run_id, path, source_name, source_hash, approach, on_wait=None):
-    stats = {"tokens": 0, "calls": 0, "providers": [], "on_provider_wait": on_wait}
+def transform_upload(run_id, path, source_name, source_hash, approach, on_wait=None, on_attempt=None,
+                     composer="rules", on_composing=None):
+    stats = {"tokens": 0, "calls": 0, "providers": [], "on_provider_wait": on_wait,
+             "on_provider_attempt": on_attempt}
     started = time.perf_counter()
     outcome = {"source_name": source_name, "approach": approach,
                "started_at": datetime.now(timezone.utc).isoformat(), "status": "failed"}
     try:
-        result = run_deck(path, approach, stats)
+        if composer == "rules":
+            result = run_deck(path, approach, stats)
+        else:
+            result = run_deck(path, approach, stats, planner="local")
+            if on_composing:
+                on_composing()
+            result["authored_scenes"], _ = compose(result, composer, stats)
+        metadata = result.setdefault("meta", {})
+        metadata["composer"] = composer
+        metadata["metrics"] = summarize(stats, time.perf_counter() - started)
+        if "composition_review_notes" in stats:
+            metadata["composition_review_notes"] = stats["composition_review_notes"]
         outcome["status"] = "fallback" if stats.get("planner_fallback") or stats.get("chapter_fallback_reason") else "success"
     except NotBuilt as e:
         outcome["error"] = str(e)
@@ -306,7 +320,26 @@ def run(file: UploadFile = File(...), approach: str = Form("hybrid")):
 
 @app.post("/api/deck-jobs", status_code=202)
 def queue_deck(background: BackgroundTasks, file: UploadFile = File(...), approach: str = Form("hybrid"),
+               provider: str = Form(""), approval: str = Form(""), composer: str = Form("rules"),
                user=Depends(current_user)):
+    if composer not in SLIDE_METHODS or composer == "linear":
+        raise HTTPException(400, "Choose a valid slide composer.")
+    if approach == "local" and composer != "rules":
+        raise HTTPException(400, "Use Rules to create slides without a model.")
+    pin = None
+    if provider == llm.PAID_OPENROUTER:
+        if approach == "local":
+            raise HTTPException(400, "Local-only does not use an API provider.")
+        if not llm.provider_key(provider):
+            raise HTTPException(400, "Set OPENROUTER_PAID_API_KEY in the server’s .env file first.")
+        model = llm.provider_model(provider)
+        if model != llm.PAID_MODEL_ID:
+            raise HTTPException(400, f"Paid DeepSeek runs are fixed to {llm.PAID_MODEL_ID}.")
+        pin = llm.PinnedModel(provider, model, "deepseek", retry_wait_limit=llm.rate_limit_wait_budget(),
+                              paid_approved=approve_paid_run(approval),
+                              billing_directory=EVALUATION_OUTPUTS / str(user["id"]))
+    elif provider:
+        raise HTTPException(400, "Choose the default route or OpenRouter · paid DeepSeek.")
     upload = save_upload(file)
     run_id = upload[0]
     job = OUTPUTS / "deck-jobs" / f"{run_id}.json"
@@ -321,15 +354,32 @@ def queue_deck(background: BackgroundTasks, file: UploadFile = File(...), approa
         def wait(provider, delay, reason):
             update(**llm.provider_progress(provider, delay, reason))
 
+        def attempt(_record):
+            if pin:
+                live_attempts.append(_record)
+                update(**paid_openrouter_cost(live_attempts))
+
+        live_attempts = []
+
+        def finish(status, message):
+            billing = {}
+            metrics_file = OUTPUTS / f"{run_id}.metrics.json"
+            if pin and metrics_file.is_file():
+                billing = {key: value for key, value in read_json(metrics_file).items()
+                           if key.startswith("paid_openrouter_")}
+            update(status=status, message=message, retry_at=None, **billing)
+
         try:
             update(status="running", message="Processing slides…")
-            transform_upload(*upload, approach, on_wait=wait)
-            update(status="finished", message="Deck ready.", retry_at=None)
+            with llm.use_pinned_model(pin):
+                transform_upload(*upload, approach, on_wait=wait, on_attempt=attempt, composer=composer,
+                                 on_composing=lambda: update(message="Authoring the teaching slides…", retry_at=None))
+            finish("finished", "Deck ready.")
         except HTTPException as exc:
             status = "provider_unavailable" if exc.status_code == 503 else "failed"
-            update(status=status, message=exc.detail, retry_at=None)
+            finish(status, exc.detail)
         except Exception:
-            update(status="failed", message="Could not process this deck. Check the file and try again.", retry_at=None)
+            finish("failed", "Could not process this deck. Check the file and try again.")
             raise
         finally:
             with DECK_JOB_LOCK:
@@ -357,6 +407,29 @@ def deck_job(run_id: str, user=Depends(current_user)):
             state.update(status="interrupted", message="The server restarted. Upload the deck again to continue.",
                          retry_at=None)
     return state
+
+
+@app.get("/api/billing/total")
+def billing_total(response: Response, user=Depends(current_user)):
+    response.headers["Cache-Control"] = "no-store"
+    all_accounts = user.get("dev_admin", False)
+    folders = benchmark_outputs(EVALUATION_OUTPUTS, user["id"], OUTPUTS / "evaluation", all_accounts=all_accounts)
+    paths = []
+    for folder in folders:
+        if folder != OUTPUTS or all_accounts:
+            paths.extend(folder.glob("*.metrics.json"))
+        paths.extend(folder.glob(".paid-attempts/*.json"))
+        paths.extend(folder.glob("benchmarks/*/results.json"))
+        paths.extend(folder.glob("benchmarks/*/composition/*/results.json"))
+        paths.extend(folder.glob("benchmarks/*/composition/*/runs/*/results.json"))
+    if not all_accounts:
+        for job in (OUTPUTS / "deck-jobs").glob("*.json"):
+            try:
+                if read_json(job).get("owner") == user["id"] and re.fullmatch(r"[a-f0-9]{32}", job.stem):
+                    paths.append(OUTPUTS / f"{job.stem}.metrics.json")
+            except (OSError, ValueError):
+                continue
+    return recorded_paid_spend(paths)
 
 
 # Keep this last so it doesn't shadow the /api routes.

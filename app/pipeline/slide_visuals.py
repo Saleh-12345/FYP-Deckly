@@ -4,9 +4,11 @@ import base64
 import shutil
 import subprocess
 from functools import lru_cache
+from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from PIL import Image, ImageChops
 from pptx import Presentation
 from pptx.oxml.ns import qn
 
@@ -72,8 +74,47 @@ def browser_visuals(visuals):
             except ValueError:
                 continue
     pngs = _convert_metafiles(tuple(dict.fromkeys(vector.values()))) if vector else {}
-    return [{**visual, "data_url": pngs[blob]} if (blob := vector.get(visual["id"])) in pngs else visual
+    return [{**visual, "data_url": _crop_visual(pngs.get(vector.get(visual["id"]), visual.get("data_url", "")))}
             for visual in visuals]
+
+
+@lru_cache(maxsize=128)
+def _crop_visual(data_url):
+    """Trim artificial page margins around exported diagrams and paired video matte bars."""
+    if not data_url.startswith("data:image/"):
+        return data_url
+    try:
+        with Image.open(BytesIO(base64.b64decode(data_url.partition(",")[2], validate=True))) as source:
+            width, height = source.size
+            if min(width, height) < 64 or getattr(source, "is_animated", False):
+                return data_url
+            rgba = source.convert("RGBA")
+            rgb = Image.new("RGB", source.size, "white")
+            rgb.paste(rgba, mask=rgba.getchannel("A"))
+            corners = [rgb.getpixel((x, y)) for x in (0, width - 1) for y in (0, height - 1)]
+            if all(min(pixel) >= 245 for pixel in corners):
+                mask = ImageChops.difference(rgb, Image.new("RGB", rgb.size, "white")).convert("L")
+                bounds = mask.point(lambda pixel: 255 if pixel > 22 else 0).getbbox()
+                if bounds:
+                    x1, y1, x2, y2 = bounds
+                    gap = max(5, round(min(x2 - x1, y2 - y1) * .035))
+                    bounds = (max(0, x1 - gap), max(0, y1 - gap), min(width, x2 + gap), min(height, y2 + gap))
+            elif all(max(pixel) <= 20 for pixel in corners):
+                def dark_row(y):
+                    return all(max(rgb.getpixel((x, y))) <= 20 for x in range(0, width, max(1, width // 40)))
+                limit = height // 4
+                top = next((y for y in range(limit) if not dark_row(y)), None)
+                bottom = next((y for y in range(limit) if not dark_row(height - 1 - y)), None)
+                bounds = (0, top, width, height - bottom) if top and bottom and min(top, bottom) >= height * .03 else None
+            else:
+                bounds = None
+            if bounds and (bounds[2] - bounds[0]) * (bounds[3] - bounds[1]) < width * height * .88:
+                stream = BytesIO()
+                source.crop(bounds).save(stream, format="PNG")
+                return _data_url("image/png", stream.getvalue())
+    except (OSError, ValueError, Image.DecompressionBombError):
+        pass
+    return data_url
 
 
 def restore_visuals(visuals, original, slide_range):

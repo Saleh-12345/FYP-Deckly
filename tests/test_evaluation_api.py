@@ -4,6 +4,7 @@ import io
 import json
 import time
 import unittest
+import httpx
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
@@ -13,7 +14,7 @@ from fastapi.testclient import TestClient
 from pptx import Presentation
 from starlette.requests import Request
 
-from app import server
+from app import llm, server
 from web import server as legacy_server
 
 
@@ -204,6 +205,68 @@ class EvaluationWorkflowTests(unittest.TestCase):
         self.assertIsNone(state["retry_at"])
         self.owner += 1
         self.assertEqual(self.client.get(url).status_code, 404)
+
+    def test_paid_run_requires_fresh_approval_and_reports_router_charge(self):
+        deck = Presentation()
+        slide = deck.slides.add_slide(deck.slide_layouts[1])
+        slide.shapes.title.text = "Shortest paths"
+        slide.placeholders[1].text = "A detour can yield a shorter path."
+        upload = io.BytesIO()
+        deck.save(upload)
+        model = llm.provider_model(llm.PAID_OPENROUTER)
+        provider_body = {"question": "When can a detour improve a route?",
+                         "groups": [{"id": "G1", "question": "When is a detour shorter?"}]}
+        response = httpx.Response(200, request=httpx.Request("POST", "https://openrouter.ai"),
+                                  json={"model": model, "provider": "DeepSeek",
+                                        "usage": {"prompt_tokens": 30, "completion_tokens": 20, "cost": .00012},
+                                        "choices": [{"message": {"content": json.dumps(provider_body)}}]})
+        with patch.dict(llm.os.environ, {"OPENROUTER_PAID_API_KEY": "fixture-key"}), patch(
+            "app.llm.httpx.post", return_value=response
+        ) as send:
+            def queue(password, composer="rules"):
+                return self.client.post("/api/deck-jobs",
+                                        data={"provider": llm.PAID_OPENROUTER, "approval": password, "composer": composer},
+                                        files={"file": ("fixture.pptx", upload.getvalue())})
+            for password in ("", "wrong"):
+                self.assertEqual(queue(password).status_code, 403)
+            send.assert_not_called()
+            accepted = queue("approve")
+            self.assertEqual(accepted.status_code, 202, accepted.text)
+            run_id = accepted.json()["id"]
+            state = self.client.get(f"/api/deck-jobs/{run_id}").json()
+            self.assertEqual(state["status"], "finished", state)
+            self.assertAlmostEqual(state["paid_openrouter_cost_pkr"], .033)
+            self.assertEqual(send.call_args.kwargs["json"]["provider"], {"only": ["deepseek"], "allow_fallbacks": False})
+            self.assertEqual(send.call_args.kwargs["json"]["usage"], {"include": True})
+            self.assertEqual(queue("").status_code, 403)
+            send.assert_called_once()
+            written = {"slides": [{"kind": "explain", "title": "Check the detour before committing",
+                                   "sources": ["B2"], "blocks": [{"text": "A different route can be shorter even if it adds a stop."}]}]}
+            authored = httpx.Response(200, request=httpx.Request("POST", "https://openrouter.ai"),
+                                      json={"model": model, "provider": "DeepSeek",
+                                            "usage": {"prompt_tokens": 30, "completion_tokens": 20, "cost": .00014},
+                                            "choices": [{"message": {"content": json.dumps(written)}}]})
+            send.side_effect = [response, authored]
+            queued = queue("approve", "teaching")
+            self.assertEqual(queued.status_code, 202, queued.text)
+            authored_id = queued.json()["id"]
+            job = self.client.get(f"/api/deck-jobs/{authored_id}").json()
+            self.assertEqual(job["status"], "finished", job)
+            self.assertAlmostEqual(job["paid_openrouter_cost_pkr"], (.00012 + .00014) * 275)
+            result = self.client.get(f"/api/history/{authored_id}").json()
+            self.assertEqual(result["lesson_slides"][0]["title"], written["slides"][0]["title"])
+            export = self.client.get(f"/api/history/{authored_id}/powerpoint")
+            self.assertEqual(export.status_code, 200)
+            self.assertEqual(len(Presentation(io.BytesIO(export.content)).slides), 1)
+            self.assertEqual(send.call_count, 3)
+            settings = {"first_slide": 1, "last_slide": 1, "provider": llm.PAID_OPENROUTER,
+                        "model": model, "endpoint": "deepseek", "methods": ["hybrid"]}
+            self.assertEqual(self.client.post("/api/evaluation/benchmarks",
+                                              data={"settings": json.dumps(settings)}).status_code, 403)
+            settings["provider"] = "openrouter"
+            with patch.dict(llm.os.environ, {"OPENROUTER_API_KEY": "free-key"}):
+                self.assertEqual(self.client.post("/api/evaluation/benchmarks",
+                                                  data={"settings": json.dumps(settings)}).status_code, 400)
 
     def test_benchmark_owner_can_download_powerpoint_for_a_method_run(self):
         benchmark_id = self.benchmark()
