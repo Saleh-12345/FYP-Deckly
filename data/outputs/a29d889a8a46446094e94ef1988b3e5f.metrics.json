@@ -1,0 +1,97 @@
+{
+  "request_count": 0,
+  "failed_requests": 0,
+  "cache_hits": 1,
+  "input_tokens": 0,
+  "output_tokens": 0,
+  "total_tokens": 0,
+  "reasoning_tokens": 0,
+  "prompt_bytes": 0,
+  "rate_limited_requests": 0,
+  "retry_wait_seconds": 0,
+  "rate_limit_wait_seconds": 0,
+  "stages": {
+    "extraction": {
+      "seconds": 27.9495,
+      "provider_seconds": 0,
+      "retry_wait_seconds": 0,
+      "local_seconds": 27.9495
+    },
+    "local_grouping": {
+      "seconds": 0.0024,
+      "provider_seconds": 0,
+      "retry_wait_seconds": 0,
+      "local_seconds": 0.0024
+    },
+    "evidence_selection": {
+      "seconds": 0.0009,
+      "provider_seconds": 0,
+      "retry_wait_seconds": 0,
+      "local_seconds": 0.0009
+    },
+    "model_hierarchy": {
+      "seconds": 0.0147,
+      "provider_seconds": 0,
+      "retry_wait_seconds": 0,
+      "local_seconds": 0.0147
+    },
+    "question_tree": {
+      "seconds": 0.0005,
+      "provider_seconds": 0,
+      "retry_wait_seconds": 0,
+      "local_seconds": 0.0005
+    },
+    "coverage_validation": {
+      "seconds": 0.0008,
+      "provider_seconds": 0,
+      "retry_wait_seconds": 0,
+      "local_seconds": 0.0008
+    },
+    "slide_plan": {
+      "seconds": 0.0002,
+      "provider_seconds": 0,
+      "retry_wait_seconds": 0,
+      "local_seconds": 0.0002
+    },
+    "slide_cards_and_fidelity_checks": {
+      "seconds": 0.0029,
+      "provider_seconds": 0,
+      "retry_wait_seconds": 0,
+      "local_seconds": 0.0029
+    }
+  },
+  "bottleneck": {
+    "stage": "extraction",
+    "component": "local_seconds",
+    "seconds": 27.9495,
+    "provider_seconds": 0,
+    "retry_wait_seconds": 0,
+    "local_seconds": 27.9495
+  },
+  "failed_stage": null,
+  "planner": "local",
+  "planner_fallback": null,
+  "embedding_model": null,
+  "group_count": 19,
+  "coverage_cleanup": {
+    "invalid_ids": 0,
+    "duplicate_ids": 0,
+    "repaired_ids": 0
+  },
+  "usage_unknown_requests": 0,
+  "total_seconds": 27.9721,
+  "request_seconds": 0,
+  "avg_seconds_per_request": null,
+  "avg_rpm": 0.0,
+  "avg_input_tpm": 0.0,
+  "peak_60s_rpm": 0,
+  "peak_60s_input_tpm": 0,
+  "peak_60s_total_tpm": 0,
+  "known_cost_usd": 0,
+  "cost_usd": 0,
+  "requests": [],
+  "source_name": "Geostategic Significance.pptx",
+  "approach": "hybrid",
+  "started_at": "2026-12-16T20:56:48.138645+00:00",
+  "status": "success"
+}

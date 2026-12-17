@@ -1,0 +1,97 @@
+{
+  "request_count": 0,
+  "failed_requests": 0,
+  "cache_hits": 1,
+  "input_tokens": 0,
+  "output_tokens": 0,
+  "total_tokens": 0,
+  "reasoning_tokens": 0,
+  "prompt_bytes": 0,
+  "rate_limited_requests": 0,
+  "retry_wait_seconds": 0,
+  "rate_limit_wait_seconds": 0,
+  "stages": {
+    "extraction": {
+      "seconds": 0.0412,
+      "provider_seconds": 0,
+      "retry_wait_seconds": 0,
+      "local_seconds": 0.0412
+    },
+    "local_grouping": {
+      "seconds": 0.001,
+      "provider_seconds": 0,
+      "retry_wait_seconds": 0,
+      "local_seconds": 0.001
+    },
+    "evidence_selection": {
+      "seconds": 0.0008,
+      "provider_seconds": 0,
+      "retry_wait_seconds": 0,
+      "local_seconds": 0.0008
+    },
+    "model_hierarchy": {
+      "seconds": 0.0171,
+      "provider_seconds": 0,
+      "retry_wait_seconds": 0,
+      "local_seconds": 0.0171
+    },
+    "question_tree": {
+      "seconds": 0.0004,
+      "provider_seconds": 0,
+      "retry_wait_seconds": 0,
+      "local_seconds": 0.0004
+    },
+    "coverage_validation": {
+      "seconds": 0.0006,
+      "provider_seconds": 0,
+      "retry_wait_seconds": 0,
+      "local_seconds": 0.0006
+    },
+    "slide_plan": {
+      "seconds": 0.0001,
+      "provider_seconds": 0,
+      "retry_wait_seconds": 0,
+      "local_seconds": 0.0001
+    },
+    "slide_cards_and_fidelity_checks": {
+      "seconds": 0.0005,
+      "provider_seconds": 0,
+      "retry_wait_seconds": 0,
+      "local_seconds": 0.0005
+    }
+  },
+  "bottleneck": {
+    "stage": "extraction",
+    "component": "local_seconds",
+    "seconds": 0.0412,
+    "provider_seconds": 0,
+    "retry_wait_seconds": 0,
+    "local_seconds": 0.0412
+  },
+  "failed_stage": null,
+  "planner": "local",
+  "planner_fallback": null,
+  "embedding_model": null,
+  "group_count": 11,
+  "coverage_cleanup": {
+    "invalid_ids": 0,
+    "duplicate_ids": 0,
+    "repaired_ids": 0
+  },
+  "usage_unknown_requests": 0,
+  "total_seconds": 0.0619,
+  "request_seconds": 0,
+  "avg_seconds_per_request": null,
+  "avg_rpm": 0.0,
+  "avg_input_tpm": 0.0,
+  "peak_60s_rpm": 0,
+  "peak_60s_input_tpm": 0,
+  "peak_60s_total_tpm": 0,
+  "known_cost_usd": 0,
+  "cost_usd": 0,
+  "requests": [],
+  "source_name": "Political History of Pakistan.pptx",
+  "approach": "hybrid",
+  "started_at": "2026-12-16T20:45:16.876125+00:00",
+  "status": "success"
+}

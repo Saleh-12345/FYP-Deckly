@@ -4,7 +4,7 @@
 
 **Defense:** Friday, December 18, 2026
 
-**Demo:** Transform a short lecture live. Then open saved results for the longer sample deck and compare Single prompt, Stepwise, and Hybrid.
+**Demo:** Transform a short lecture live. Then open saved results for the longer sample deck and compare Single prompt, Stepwise, and Title Hybrid in Evaluation.
 
 **APSP** means **All-Pairs Shortest Paths**. It asks for the shortest path between every pair of vertices in a graph. The 50-slide sample in [samples](../samples/) covers Floyd–Warshall and Johnson’s algorithms for this problem.
 
@@ -20,7 +20,7 @@ Person 3 owns the presentation because they also own the evidence it presents. S
 
 | When | Person 1 · Pipeline and models | Person 2 · App and UI | Person 3 · Evaluation and presentation |
 |---|---|---|---|
-| **Wednesday 16** | Save a working short-deck run and capture the full-deck Single prompt baseline before tuning. Share the diagram and method status. Start or continue Hybrid. | Expose the generated plan and verify it can be reopened. Put the method selector by upload and capture a screenshot of the saved plan. | Share the short deck, record the baseline and one quality example, and draft the three supervisor slides. |
+| **Wednesday 16** | Save a working short-deck run and capture the full-deck Single prompt baseline before tuning. Share the diagram and method status. Start or continue Hybrid. | Expose the generated plan and verify it can be reopened. Verify the fixed Title Hybrid upload flow and capture a screenshot of the saved plan. | Share the short deck, record the baseline and one quality example, and draft the three supervisor slides. |
 | **Thursday 17 · Before the meeting** | Verify the exact saved run on the demo laptop and be ready to explain method status and any bottleneck. | Rehearse showing the saved plan. Have the screenshot handy. | Open the preview slides, confirm the run ID and metric row, and prepare one question for the supervisor. |
 | **Thursday 17 · After the meeting** | Apply feedback that affects Friday. Finish Hybrid and validation, then test one speed improvement if time allows. | Finish the saved-run comparison and retry flow. Verify upload, Results, reopen, and Compare in Playwright. | Finish the benchmark, add evidence to the defense slides, export the PDF, and lead a timed rehearsal. Save results and exports on the demo laptop. |
 | **Friday 18** | Check provider access and explain the three methods. | Drive the live upload and show the plan and comparison. | Present the evidence, coordinate handoffs, and have the PDF and saved results ready. |

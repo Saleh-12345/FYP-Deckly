@@ -9,3 +9,7 @@ samples/
 # Local SQLite state
 /data/app.db*
 /data/deckly.sqlite3*
+
+# New local uploads and benchmarks
+/data/uploads/
+/data/evaluation/

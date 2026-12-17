@@ -91,13 +91,20 @@ def write_json(path, item):
 
 
 def private_output(root, owner):
-    return root / "evaluation" / str(owner)
+    return root / str(owner)
 
 
-def batch_path(root, owner, batch_id):
+def benchmark_outputs(root, owner, legacy_root=None):
+    outputs = [private_output(root, owner), root]
+    if legacy_root is not None:
+        outputs.extend((private_output(legacy_root, owner), legacy_root.parent))
+    return list(dict.fromkeys(outputs))
+
+
+def batch_path(root, owner, batch_id, legacy_root=None):
     if not re.fullmatch(r"[a-f0-9]{12}", batch_id):
         raise HTTPException(404, "Benchmark not found.")
-    for output in (private_output(root, owner), root):
+    for output in benchmark_outputs(root, owner, legacy_root):
         path = output / "benchmarks" / batch_id
         if path.is_dir():
             return path, output
@@ -182,9 +189,8 @@ def execute_job(path, deck, args, state):
 
 
 def review_db(root):
-    target = root / "evaluation"
-    target.mkdir(parents=True, exist_ok=True)
-    connection = sqlite3.connect(target / "reviews.sqlite3")
+    root.mkdir(parents=True, exist_ok=True)
+    connection = sqlite3.connect(root / "reviews.sqlite3")
     connection.row_factory = sqlite3.Row
     connection.executescript("""
         CREATE TABLE IF NOT EXISTS review_studies(
@@ -263,10 +269,10 @@ def count_questions(tree):
     return 1 + sum(count_questions(child) for child in tree.get("children", []))
 
 
-def review_manifest(root, owner, setup):
+def review_manifest(root, owner, setup, legacy_root=None):
     topics, tasks, methods, config = [], {}, None, None
     for topic in setup.topics:
-        path, _ = batch_path(root, owner, topic.benchmark_id)
+        path, _ = batch_path(root, owner, topic.benchmark_id, legacy_root)
         state = batch_summary(path)
         if state["status"] != "finished":
             raise HTTPException(400, "Wait for the selected benchmark to finish.")
@@ -295,9 +301,9 @@ def review_manifest(root, owner, setup):
     return {"title": setup.title, "topics": topics, "tasks": tasks, "model": config[1]}
 
 
-def plan_for_task(root, owner, manifest, task):
+def plan_for_task(root, owner, manifest, task, legacy_root=None):
     topic = manifest["topics"][task["topic"]]
-    path, output = batch_path(root, owner, topic["benchmark_id"])
+    path, output = batch_path(root, owner, topic["benchmark_id"], legacy_root)
     result = read_json(output / f'{task["run"]}.json')
     return topic, result, path
 
@@ -340,8 +346,11 @@ def review_results(db, study_id, manifest):
     return {"title": manifest["title"], "model": manifest["model"], "results": results}
 
 
-def build_router(output_root, current_user):
+def build_router(output_root, current_user, legacy_root=lambda: None):
     router = APIRouter(prefix="/api/evaluation")
+
+    def review_store():
+        return review_db(legacy_root() or output_root())
 
     @router.get("/config")
     def config(user=Depends(current_user)):
@@ -353,10 +362,13 @@ def build_router(output_root, current_user):
     def benchmarks(user=Depends(current_user)):
         root = output_root()
         batches = []
-        for base in (private_output(root, user["id"]), root):
+        seen = set()
+        for base in benchmark_outputs(root, user["id"], legacy_root()):
             for path in (base / "benchmarks").glob("*"):
                 try:
-                    batches.append(batch_summary(path))
+                    if path.name not in seen:
+                        batches.append(batch_summary(path))
+                        seen.add(path.name)
                 except (OSError, ValueError, IndexError):
                     continue
         return {"benchmarks": sorted(batches, key=lambda batch: batch["created_at"], reverse=True)}
@@ -407,7 +419,7 @@ def build_router(output_root, current_user):
 
     @router.get("/benchmarks/{batch_id}")
     def get_benchmark(batch_id: str, user=Depends(current_user)):
-        path, output = batch_path(output_root(), user["id"], batch_id)
+        path, output = batch_path(output_root(), user["id"], batch_id, legacy_root())
         state = batch_summary(path)
         report = path / "results.json"
         rows = read_json(report) if state["status"] == "finished" and report.exists() else []
@@ -424,7 +436,7 @@ def build_router(output_root, current_user):
 
     @router.get("/benchmarks/{batch_id}/results.csv")
     def benchmark_csv(batch_id: str, user=Depends(current_user)):
-        path, _ = batch_path(output_root(), user["id"], batch_id)
+        path, _ = batch_path(output_root(), user["id"], batch_id, legacy_root())
         report = path / "results.json"
         if not report.exists() or batch_summary(path)["status"] != "finished":
             raise HTTPException(404, "Benchmark report not found.")
@@ -434,7 +446,7 @@ def build_router(output_root, current_user):
                         headers={"Content-Disposition": f'attachment; filename="deckly-benchmark-{batch_id}.csv"'})
 
     def saved_benchmark_run(batch_id, run_id, user):
-        path, output = batch_path(output_root(), user["id"], batch_id)
+        path, output = batch_path(output_root(), user["id"], batch_id, legacy_root())
         rows = read_json(path / "results.json") if (path / "results.json").exists() else []
         row = next((item for item in rows if item["run_id"] == run_id and item["status"] in {"success", "fallback"}), None)
         if row is None:
@@ -553,7 +565,7 @@ def build_router(output_root, current_user):
 
     @router.get("/reviews")
     def get_reviews(user=Depends(current_user)):
-        with review_db(output_root()) as db:
+        with review_store() as db:
             rows = db.execute("SELECT * FROM review_studies WHERE owner=? ORDER BY created DESC", (user["id"],))
             return {"studies": [{"id": row["id"], "title": json.loads(row["manifest"])["title"]} for row in rows]}
 
@@ -570,9 +582,9 @@ def build_router(output_root, current_user):
                                                for item in topic.concepts + topic.dependencies):
                 raise HTTPException(400, "Use a topic title and short, nonempty checklist items.")
         root = output_root()
-        manifest = review_manifest(root, user["id"], setup)
+        manifest = review_manifest(root, user["id"], setup, legacy_root())
         study_id = secrets.token_hex(8)
-        with review_db(root) as db, db:
+        with review_store() as db, db:
             db.execute("INSERT INTO review_studies VALUES (?, ?, ?, ?)",
                        (study_id, user["id"], utc_now(), json.dumps(manifest)))
             for label in labels:
@@ -584,7 +596,7 @@ def build_router(output_root, current_user):
 
     @router.get("/reviews/{study_id}")
     def review_status(study_id: str, user=Depends(current_user)):
-        with review_db(output_root()) as db:
+        with review_store() as db:
             row, manifest = get_study(db, study_id, user["id"])
             invites = db.execute("""
                 SELECT label, token, submitted,
@@ -596,7 +608,7 @@ def build_router(output_root, current_user):
 
     @router.get("/reviews/{study_id}/results")
     def results(study_id: str, user=Depends(current_user)):
-        with review_db(output_root()) as db:
+        with review_store() as db:
             _, manifest = get_study(db, study_id, user["id"])
             return review_results(db, study_id, manifest)
 
@@ -619,7 +631,7 @@ def build_router(output_root, current_user):
 
     @router.get("/reviewer")
     def reviewer(authorization: str = Header(default="")):
-        with review_db(output_root()) as db:
+        with review_store() as db:
             invite, manifest, order = get_invite(db, authorization)
             rated = {row["task"] for row in db.execute("SELECT task FROM review_ratings WHERE token=?", (invite["token"],))}
             return {"title": manifest["title"], "reviewer": invite["label"], "submitted": bool(invite["submitted"]),
@@ -630,12 +642,12 @@ def build_router(output_root, current_user):
     @router.get("/reviewer/tasks/{task_id}")
     def reviewer_task(task_id: str, preview: bool = False, authorization: str = Header(default="")):
         root = output_root()
-        with review_db(root) as db:
+        with review_store() as db:
             invite, manifest, order = get_invite(db, authorization)
             if task_id not in order:
                 raise HTTPException(404, "Review item not found.")
             task = manifest["tasks"][task_id]
-            topic, result, path = plan_for_task(root, invite["owner"], manifest, task)
+            topic, result, path = plan_for_task(root, invite["owner"], manifest, task, legacy_root())
             if preview:
                 return {"plan_text": result["plan_text"], "tree": result["pyramid"]}
             saved = db.execute("SELECT rating FROM review_ratings WHERE token=? AND task=?",
@@ -648,14 +660,14 @@ def build_router(output_root, current_user):
     @router.put("/reviewer/tasks/{task_id}")
     def save_rating(task_id: str, rating: Rating, authorization: str = Header(default="")):
         root = output_root()
-        with review_db(root) as db, db:
+        with review_store() as db, db:
             db.execute("BEGIN IMMEDIATE")
             invite, manifest, order = get_invite(db, authorization)
             if task_id not in order:
                 raise HTTPException(404, "Review item not found.")
             if invite["submitted"]:
                 raise HTTPException(409, "This review has already been submitted.")
-            topic, result, _ = plan_for_task(root, invite["owner"], manifest, manifest["tasks"][task_id])
+            topic, result, _ = plan_for_task(root, invite["owner"], manifest, manifest["tasks"][task_id], legacy_root())
             validate_rating(rating, topic, result)
             db.execute("INSERT OR REPLACE INTO review_ratings VALUES (?, ?, ?)",
                        (invite["token"], task_id, rating.model_dump_json()))
@@ -663,7 +675,7 @@ def build_router(output_root, current_user):
 
     @router.post("/reviewer/submit")
     def submit_review(authorization: str = Header(default="")):
-        with review_db(output_root()) as db, db:
+        with review_store() as db, db:
             db.execute("BEGIN IMMEDIATE")
             invite, _, order = get_invite(db, authorization)
             completed = db.execute("SELECT count(*) FROM review_ratings WHERE token=?", (invite["token"],)).fetchone()[0]

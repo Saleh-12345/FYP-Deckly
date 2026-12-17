@@ -55,7 +55,7 @@ function store(key, value) {
   } catch { /* storage blocked: the app still works, it just forgets */ }
   return null;
 }
-const getMethod = () => store("cne:method") || "single";
+const getMethod = () => store("cne:method") || "hybrid";
 const demo = new URLSearchParams(location.search).has("demo");
 
 function saveResult(data, savedId) {

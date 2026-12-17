@@ -1,0 +1,177 @@
+{
+  "benchmark_id": "2e2b09baac83",
+  "source_name": "Week12.Lecture2(Contracts and MoUs).ppt",
+  "source_sha256": "e411970b03dc136df30f0631c94ad0bb45ac6f57f9cfc2eb369ca70c53d69404",
+  "slides": [
+    1,
+    10
+  ],
+  "benchmark_provider": "gemini",
+  "benchmark_model": "gemini-3.5-flash-lite",
+  "benchmark_endpoint": null,
+  "benchmark_cache": "Deckly response cache bypassed",
+  "max_output_tokens": 1800,
+  "max_retry_wait_seconds": 5,
+  "prompt_byte_budget": 0,
+  "extraction_shared": true,
+  "repeat": 1,
+  "approach": "retrieval",
+  "phase": "methods",
+  "started_at": "2026-12-16T21:09:10.739490+00:00",
+  "status": "success",
+  "quality": {
+    "source_units": 56,
+    "placed_units": 56,
+    "source_coverage": 1.0,
+    "duplicate_ids": 0,
+    "unknown_ids": 0,
+    "verbatim_source_units": 56,
+    "formulas_preserved": 1,
+    "formulas_total": 1,
+    "defined_terms_preserved": 8,
+    "defined_terms_total": 8,
+    "visuals_preserved": 3,
+    "visuals_total": 3,
+    "study_cards": 4,
+    "groups_with_content": 4,
+    "tree_nodes": 5,
+    "question_nodes": 5,
+    "tree_depth": 2,
+    "split_source_slides": 0,
+    "source_order_inversions": 0,
+    "plan_bytes": 5218
+  },
+  "question_style": "curiosity",
+  "request_count": 2,
+  "failed_requests": 1,
+  "cache_hits": 0,
+  "input_tokens": 690,
+  "output_tokens": 342,
+  "total_tokens": 1032,
+  "reasoning_tokens": 0,
+  "prompt_bytes": 6072,
+  "rate_limited_requests": 0,
+  "retry_wait_seconds": 5.0003,
+  "rate_limit_wait_seconds": 0,
+  "stages": {
+    "extraction": {
+      "seconds": 5.898,
+      "provider_seconds": 0,
+      "retry_wait_seconds": 0,
+      "local_seconds": 5.898
+    },
+    "embedding": {
+      "seconds": 0.8053,
+      "provider_seconds": 0,
+      "retry_wait_seconds": 0,
+      "local_seconds": 0.8053
+    },
+    "local_grouping": {
+      "seconds": 0.0003,
+      "provider_seconds": 0,
+      "retry_wait_seconds": 0,
+      "local_seconds": 0.0003
+    },
+    "evidence_selection": {
+      "seconds": 0.0025,
+      "provider_seconds": 0,
+      "retry_wait_seconds": 0,
+      "local_seconds": 0.0025
+    },
+    "model_hierarchy": {
+      "seconds": 15.5953,
+      "provider_seconds": 10.5945,
+      "retry_wait_seconds": 5.0003,
+      "local_seconds": 0.0005
+    },
+    "question_tree": {
+      "seconds": 0.0002,
+      "provider_seconds": 0,
+      "retry_wait_seconds": 0,
+      "local_seconds": 0.0002
+    },
+    "coverage_validation": {
+      "seconds": 0.0004,
+      "provider_seconds": 0,
+      "retry_wait_seconds": 0,
+      "local_seconds": 0.0004
+    },
+    "slide_plan": {
+      "seconds": 0.0001,
+      "provider_seconds": 0,
+      "retry_wait_seconds": 0,
+      "local_seconds": 0.0001
+    },
+    "slide_cards_and_fidelity_checks": {
+      "seconds": 0.0011,
+      "provider_seconds": 0,
+      "retry_wait_seconds": 0,
+      "local_seconds": 0.0011
+    }
+  },
+  "bottleneck": {
+    "stage": "model_hierarchy",
+    "component": "provider_seconds",
+    "seconds": 15.5953,
+    "provider_seconds": 10.5945,
+    "retry_wait_seconds": 5.0003,
+    "local_seconds": 0.0005
+  },
+  "failed_stage": null,
+  "planner": "local",
+  "planner_fallback": null,
+  "embedding_model": "sentence-transformers/all-MiniLM-L6-v2",
+  "group_count": 4,
+  "coverage_cleanup": {
+    "invalid_ids": 0,
+    "duplicate_ids": 0,
+    "repaired_ids": 0
+  },
+  "usage_unknown_requests": 1,
+  "total_seconds": 22.3033,
+  "request_seconds": 10.5945,
+  "avg_seconds_per_request": 5.2973,
+  "avg_rpm": 5.38,
+  "avg_input_tpm": 1856.23,
+  "peak_60s_rpm": 2,
+  "peak_60s_input_tpm": 690,
+  "peak_60s_total_tpm": 1032,
+  "known_cost_usd": 0,
+  "cost_usd": null,
+  "requests": [
+    {
+      "provider": "gemini",
+      "model": "gemini-3.5-flash-lite",
+      "stage": "model_hierarchy",
+      "started_at": "2026-12-16T21:09:11.548137+00:00",
+      "prompt_bytes": 3036,
+      "input_tokens": null,
+      "output_tokens": null,
+      "total_tokens": null,
+      "cost_usd": null,
+      "status": "failed",
+      "http_status": 503,
+      "error": "This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.",
+      "rate_limit_headers": {},
+      "seconds": 2.9839
+    },
+    {
+      "provider": "gemini",
+      "model": "gemini-3.5-flash-lite",
+      "stage": "model_hierarchy",
+      "started_at": "2026-12-16T21:09:19.532874+00:00",
+      "prompt_bytes": 3036,
+      "input_tokens": 690,
+      "output_tokens": 342,
+      "total_tokens": 1032,
+      "cost_usd": null,
+      "status": "success",
+      "rate_limit_headers": {},
+      "reasoning_tokens": null,
+      "served_model": "gemini-3.5-flash-lite",
+      "served_endpoint": null,
+      "finish_reason": "STOP",
+      "seconds": 7.6106
+    }
+  ]
+}

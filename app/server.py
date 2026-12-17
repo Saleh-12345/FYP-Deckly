@@ -2,7 +2,6 @@
 import hashlib
 import json
 import re
-import tempfile
 import uuid
 import time
 from datetime import datetime, timezone
@@ -24,7 +23,9 @@ from app.pptx_export import powerpoint_download
 from app.slide_composition import compose, lesson_cards
 
 ROOT = Path(__file__).resolve().parent.parent
+UPLOADS = ROOT / "data" / "uploads"
 OUTPUTS = ROOT / "data" / "outputs"
+EVALUATION_OUTPUTS = ROOT / "data" / "evaluation"
 app = FastAPI(title="DECKLY")
 accounts.init()
 
@@ -136,10 +137,8 @@ def history(user=Depends(current_user)):
     runs = []
     indexed = set()
 
-    for output in (OUTPUTS, OUTPUTS / "evaluation" / str(user["id"])):
-        if not output.exists():
-            continue
-        for path in output.glob("*.meta.json"):
+    if OUTPUTS.exists():
+        for path in OUTPUTS.glob("*.meta.json"):
             try:
                 item = json.loads(path.read_text(encoding="utf-8"))
             except (OSError, ValueError):
@@ -149,9 +148,8 @@ def history(user=Depends(current_user)):
                 continue
             indexed.add(run_id)
             run = {key: item[key] for key in ("id", "filename", "transformed_at") if key in item}
-            result_path = output / f"{run_id}.json"
             try:
-                result = read_json(result_path)
+                result = read_json(OUTPUTS / f"{run_id}.json")
             except (OSError, ValueError):
                 result = {}
             approach = (result.get("meta") or {}).get("approach") or result.get("approach")
@@ -161,27 +159,26 @@ def history(user=Depends(current_user)):
             runs.append(run)
 
         # Include older saved transformations created before the history index existed.
-        for path in output.glob("*.json"):
+        for path in OUTPUTS.glob("*.json"):
             if path.name.endswith((".meta.json", ".metrics.json")) or path.stem in indexed:
                 continue
             try:
                 result = read_json(path)
             except (OSError, ValueError):
                 continue
-            if not (result.get("slides") or result.get("pyramid") and output != OUTPUTS):
+            if not result.get("slides"):
                 continue
-            run_id = result.get("run_id") or path.stem
-            indexed.add(run_id)
-            run = {
-                "id": run_id,
-                "filename": result.get("source_name") or path.stem,
-                "transformed_at": result.get("transformed_at") or datetime.fromtimestamp(path.stat().st_mtime, timezone.utc).isoformat(),
-            }
             approach = (result.get("meta") or {}).get("approach") or result.get("approach")
             if approach != "hybrid":
                 continue
-            run["approach"] = approach
-            runs.append(run)
+            run_id = result.get("run_id") or path.stem
+            indexed.add(run_id)
+            runs.append({
+                "id": run_id,
+                "filename": result.get("source_name") or path.stem,
+                "transformed_at": result.get("transformed_at") or datetime.fromtimestamp(path.stat().st_mtime, timezone.utc).isoformat(),
+                "approach": approach,
+            })
     runs.sort(key=lambda item: item["transformed_at"], reverse=True)
     return {"runs": runs}
 
@@ -189,18 +186,19 @@ def history(user=Depends(current_user)):
 def _saved_result(run_id: str, user):
     if not re.fullmatch(r"[A-Za-z0-9_.-]+", run_id) or run_id in {".", ".."}:
         raise HTTPException(404, "Saved transformation not found.")
-    outputs = OUTPUTS / "evaluation" / str(user["id"])
-    paths = [(OUTPUTS / f"{run_id}.json").resolve(), (outputs / f"{run_id}.json").resolve()]
-    path = next((candidate for candidate in paths if candidate.is_file()
-                 and candidate.parent in {OUTPUTS.resolve(), outputs.resolve()}), None)
-    if path is None:
+    base_dirs = (OUTPUTS, EVALUATION_OUTPUTS / str(user["id"]), OUTPUTS / "evaluation" / str(user["id"]))
+    for directory in base_dirs:
+        path = (directory / f"{run_id}.json").resolve()
+        if path.is_file() and path.parent == directory.resolve():
+            break
+    else:
         raise HTTPException(404, "Saved transformation not found.")
     try:
         result = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         raise HTTPException(404, "Saved transformation could not be read.")
-    if not result.get("slides") and path.parent == outputs.resolve():
-        for batch in (outputs / "benchmarks").glob("*"):
+    if not result.get("slides") and directory != OUTPUTS:
+        for batch in (directory / "benchmarks").glob("*"):
             report = batch / "results.json"
             if not report.is_file():
                 continue
@@ -236,48 +234,48 @@ def download_powerpoint(run_id: str, user=Depends(current_user)):
 
 
 @app.post("/api/run")
-def run(file: UploadFile = File(...), approach: str = Form("single")):
-    extension = Path(file.filename or "").suffix.casefold()
+def run(file: UploadFile = File(...), approach: str = Form("hybrid")):
+    source_name = Path(file.filename or "deck").name
+    extension = Path(source_name).suffix.casefold()
     if extension not in SUPPORTED_EXTENSIONS:
         raise HTTPException(400, "Supported file types are .ppt, .pptx, .pdf, and .docx.")
     source_hash = hashlib.sha256()
-    with tempfile.TemporaryDirectory() as tmp:
-        path = Path(tmp) / f"deck{extension}"
-        with path.open("wb") as f:
-            while True:
-                chunk = file.file.read(1024 * 1024)
-                if not chunk:
-                    break
-                source_hash.update(chunk)
-                f.write(chunk)
-        stats = {"tokens": 0, "calls": 0, "providers": []}
-        run_id = uuid.uuid4().hex
-        started = time.perf_counter()
-        outcome = {"source_name": Path(file.filename).name, "approach": approach,
-                   "started_at": datetime.now(timezone.utc).isoformat(), "status": "failed"}
-        try:
-            result = run_deck(path, approach, stats)
-            outcome["status"] = "success"
-        except NotBuilt as e:
-            outcome["error"] = str(e)
-            raise HTTPException(501, str(e))
-        except ValueError as e:
-            outcome["error"] = str(e)
-            raise HTTPException(400, str(e))
-        except LLMError as e:
-            outcome["error"] = str(e)
-            raise HTTPException(502, str(e))
-        finally:
-            metrics = summarize(stats, time.perf_counter() - started)
-            save_metrics(OUTPUTS, run_id, with_latency_breakdown({**metrics, **outcome}))
+    run_id = uuid.uuid4().hex
+    UPLOADS.mkdir(parents=True, exist_ok=True)
+    path = UPLOADS / f"{run_id}{extension}"
+    with path.open("wb") as f:
+        while True:
+            chunk = file.file.read(1024 * 1024)
+            if not chunk:
+                break
+            source_hash.update(chunk)
+            f.write(chunk)
+    stats = {"tokens": 0, "calls": 0, "providers": []}
+    started = time.perf_counter()
+    outcome = {"source_name": source_name, "approach": approach,
+               "started_at": datetime.now(timezone.utc).isoformat(), "status": "failed"}
+    try:
+        result = run_deck(path, approach, stats)
+        outcome["status"] = "success"
+    except NotBuilt as e:
+        outcome["error"] = str(e)
+        raise HTTPException(501, str(e))
+    except ValueError as e:
+        outcome["error"] = str(e)
+        raise HTTPException(400, str(e))
+    except LLMError as e:
+        outcome["error"] = str(e)
+        raise HTTPException(502, str(e))
+    finally:
+        save_metrics(OUTPUTS, run_id, with_latency_breakdown({**summarize(stats, time.perf_counter() - started), **outcome}))
     result["run_id"] = run_id
-    result["source_name"] = Path(file.filename).name
+    result["source_name"] = source_name
     result["transformed_at"] = datetime.now(timezone.utc).isoformat()
     OUTPUTS.mkdir(parents=True, exist_ok=True)
     (OUTPUTS / f"{run_id}.json").write_text(json.dumps(result, ensure_ascii=False, indent=1), encoding="utf-8")
     history_item = {
         "id": run_id,
-        "filename": result["source_name"],
+        "filename": source_name,
         "transformed_at": result["transformed_at"],
         "source_sha256": source_hash.hexdigest(),
     }
@@ -286,5 +284,5 @@ def run(file: UploadFile = File(...), approach: str = Form("single")):
 
 
 # Keep this last so it doesn't shadow the /api routes.
-app.include_router(build_router(lambda: OUTPUTS, current_user))
+app.include_router(build_router(lambda: EVALUATION_OUTPUTS, current_user, lambda: OUTPUTS / "evaluation"))
 app.mount("/", StaticFiles(directory=ROOT / "web", html=True), name="web")

@@ -37,6 +37,7 @@ The shortest setup is:
 6. Double-click `run.bat`.
 
 The launcher creates `.venv`, installs the Python packages, and opens the app at <http://localhost:8000>. Keep the terminal window open while using DECKLY.
+The sign-in page remains in place, but local sign-ins accept any non-empty username and password and use the same shared account and database. This applies only to loopback connections; do not expose a locally hosted server to a network.
 
 ### macOS or Linux
 
@@ -70,7 +71,7 @@ python -m venv .venv
 .venv\Scripts\activate
 python -m pip install --upgrade pip
 pip install -r requirements.txt
-python -m uvicorn app.server:app --port 8000
+python -m uvicorn app.server:app --host 127.0.0.1 --port 8000
 ```
 
 **macOS/Linux**
@@ -80,7 +81,7 @@ python3 -m venv .venv
 source .venv/bin/activate
 python3 -m pip install --upgrade pip
 pip install -r requirements.txt
-python3 -m uvicorn app.server:app --port 8000
+python3 -m uvicorn app.server:app --host 127.0.0.1 --port 8000
 ```
 
 Then open <http://localhost:8000>.
@@ -118,13 +119,7 @@ Free provider limits and model availability change. DECKLY uses cached responses
 
 1. Open <http://localhost:8000>.
 2. Choose or drag a `.ppt`, `.pptx`, `.pdf`, or `.docx` file onto the upload area.
-3. Choose a method on the **Engineering** page:
-   - **Single prompt**: sends the extracted content to the model once.
-   - **Stepwise**: splits content into groups, then adds the higher-level question.
-   - **Title Hybrid**: groups adjacent slides by their titles and shared terms before asking the model for a hierarchy.
-   - **Embedding Hybrid**: uses local MiniLM embeddings to find topic boundaries before asking the model for a hierarchy.
-   - **Retrieval Hybrid**: adds selected exact-term and semantic evidence from the deck to the compact hierarchy prompt.
-   - **Local-only**: builds the question tree and slide plan in code with zero model calls.
+3. The Home page defaults to **Title Hybrid** and lets you select another method. The Engineering evaluation tools remain available to compare methods.
 4. Click **Transform**.
 5. Review the generated study slides on the Results page.
 6. Open **Engineering** to inspect:
@@ -134,13 +129,15 @@ Free provider limits and model availability change. DECKLY uses cached responses
    - provider and timing information,
    - a ledger showing which source units were included.
 
-Long decks can take a minute or more. Transformed decks are stored locally as JSON in `data/outputs/` and remain available through **Previous uploads**.
+Long decks can take a minute or more. Original uploads are stored in `data/uploads/`; main results are stored in `data/outputs/`. **Previous Uploads** lists only the Title Hybrid result for each upload. New benchmarks use `data/evaluation/`. Existing benchmarks and review records remain readable under `data/outputs/`.
+
+Git tracks `data/uploads/`, `data/outputs/`, and `data/evaluation/` so their contents can be shared with repository collaborators: commit and push new files, then collaborators can pull them. This is not automatic live sync. Uploads and generated results may contain source material, so only commit them if everyone with repository access should see them. The account/session database (`data/app.db`) and cache remain local and are not tracked.
 
 ## What happens to a deck
 
 1. `app/pipeline/extract.py` reads text and tables from supported files; PowerPoint images are also preserved and OCR-processed.
 2. Each unit receives a stable ID such as `S4.2` (slide 4, unit 2).
-3. The selected approach builds a question-led pyramid.
+3. Title Hybrid groups adjacent slides using titles and shared terms, then builds a question-led pyramid.
 4. `app/pipeline/check_ids.py` rechecks every unit ID and attempts to place missing units.
 5. `app/pipeline/check_details.py` compares formulas and bold terms with the generated plan.
 6. `app/pipeline/slide_plan.py` creates a slide-by-slide plan.
@@ -168,9 +165,11 @@ Deckly-MVP/
 │   ├── score_structure.py    Structure metrics
 │   └── score_engagement.py   Engagement scoring
 ├── data/
+│   ├── uploads/              Original files uploaded to the main workflow
+│   ├── evaluation/           Evaluation-page benchmarks, plans, and reviews
+│   ├── outputs/              Main Title Hybrid JSON results and metrics
 │   ├── decks/                Input decks for manual testing
-│   ├── cache/                Cached model responses
-│   └── outputs/              Saved JSON results
+│   └── cache/                Cached model responses
 ├── docs/
 │   └── decision_log.md       Project decisions
 ├── requirements.txt          Main application dependencies
@@ -201,7 +200,7 @@ git commit -m "Describe the change"
 git push
 ```
 
-Keep `.env`, `.venv/`, generated caches, and personal result files out of Git.
+Keep `.env`, `.venv/`, `data/cache/`, and `data/app.db` out of Git. Commit files from the three shared data folders only when they should be visible to repository collaborators.
 
 ### API
 
@@ -211,8 +210,8 @@ The backend exposes:
 | --- | --- | --- |
 | `/api/health` | GET | Check provider API-key status |
 | `/api/run` | POST | Upload `.ppt`, `.pptx`, `.pdf`, or `.docx` and run a transformation |
-| `/api/history` | GET | List saved transformations |
-| `/api/history/{run_id}` | GET | Open one saved transformation |
+| `/api/history` | GET | List main-scope Title Hybrid transformations |
+| `/api/history/{run_id}` | GET | Open a saved transformation by ID |
 
 Run health checks after setup:
 
@@ -251,7 +250,7 @@ To reproduce the Floyd–Warshall subsection comparison with a configured Gemini
 
 Every method receives the same extracted slide IDs and uses the local slide-plan renderer. The benchmark bypasses Deckly's response cache, pins every generative call and checks the returned model ID. Local-only makes no generative calls. For OpenRouter, pass an explicit model and `--endpoint` to restrict routing to one provider. Temporary rate limits retry the same request using the provider's retry delay or exponential backoff. Each run can wait up to 900 seconds by default. Set `LLM_RATE_LIMIT_WAIT_SECONDS` for Home and Evaluation, or pass `--retry-wait-limit` in the benchmark CLI.
 
-`--planner-ab` also times the local and LLM planners on the same saved question tree. Benchmark results appear in **Engineering** and in `data/outputs/benchmarks/<benchmark-id>/summary.csv`, `results.csv`, and `results.json`. The JSON includes per-attempt provider timing, retry waits, and the slowest stage. The quality scores measure ID coverage, exact source retention, and tree structure. Review the saved plans to assess teaching order and the usefulness of the questions.
+`--planner-ab` also times the local and LLM planners on the same saved question tree. Evaluation-page benchmark results appear in **Engineering** and under `data/evaluation/<owner-id>/benchmarks/<benchmark-id>/`. The JSON includes per-attempt provider timing, retry waits, and the slowest stage. The quality scores measure ID coverage, exact source retention, and tree structure. Review the saved plans to assess teaching order and the usefulness of the questions.
 
 Elapsed time includes provider attempts and waits. Latency excludes failed attempt time and retry waits and is blank for failed runs. The benchmark summary provides median elapsed time, median latency, and median rate-limit wait for completed runs.
 

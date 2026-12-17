@@ -129,9 +129,12 @@ body[data-evaluation-mode] .hero.compact nav { margin-bottom: 1.15rem; }
 .comparison-scroll-slides { max-height: none; overflow: visible; }
 .comparison-scroll:focus-visible, .benchmark-table:focus-visible { outline: 2px solid var(--orange-deep); outline-offset: 2px; }
 .comparison-scroll pre { margin: 0; }
-.comparison-slide-viewer { width: calc(100% - 5rem); }
+.comparison-slide-viewer { width: 100%; }
 .comparison-slide-card { height: clamp(28rem, 68vh, 44rem); padding: 1.25rem clamp(1.25rem, 2vw, 2rem); }
-.comparison-slide-viewer .slide-nav-arrow { top: 50%; }
+.comparison-slide-viewer .slide-nav-arrow { top: 50%; width: 2rem; height: 3rem; }
+.comparison-slide-viewer .slide-nav-arrow::before { width: 1.5rem; height: 1.1rem; }
+.comparison-slide-viewer .slide-nav-arrow.previous { left: -2rem; }
+.comparison-slide-viewer .slide-nav-arrow.next { right: -2rem; }
 .comparison-slide-card .slide-topic, .comparison-slide-card .slide-subtopic { margin-bottom: .35rem; }
 .comparison-pane .comparison-slide-title { margin: 0 0 .35rem; font-size: clamp(1.6rem, 2.5vw, 2.2rem); line-height: 1.18; }
 .comparison-slide-points { display: grid; gap: .3rem; margin: .15rem 0 0; padding-inline-start: 1.25rem; }

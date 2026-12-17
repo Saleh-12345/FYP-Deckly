@@ -1,0 +1,113 @@
+{
+  "benchmark_id": "2e2b09baac83",
+  "source_name": "Week12.Lecture2(Contracts and MoUs).ppt",
+  "source_sha256": "e411970b03dc136df30f0631c94ad0bb45ac6f57f9cfc2eb369ca70c53d69404",
+  "slides": [
+    1,
+    10
+  ],
+  "benchmark_provider": "gemini",
+  "benchmark_model": "gemini-3.5-flash-lite",
+  "benchmark_endpoint": null,
+  "benchmark_cache": "Deckly response cache bypassed",
+  "max_output_tokens": 1800,
+  "max_retry_wait_seconds": 5,
+  "prompt_byte_budget": 0,
+  "extraction_shared": true,
+  "repeat": 1,
+  "approach": "stepwise",
+  "phase": "methods",
+  "started_at": "2026-12-16T21:08:44.043012+00:00",
+  "status": "failed",
+  "error": "Model request failed: gemini: HTTP 503 - This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.; gemini: HTTP 503 - This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.",
+  "request_count": 2,
+  "failed_requests": 2,
+  "cache_hits": 0,
+  "input_tokens": 0,
+  "output_tokens": 0,
+  "total_tokens": 0,
+  "reasoning_tokens": 0,
+  "prompt_bytes": 12132,
+  "rate_limited_requests": 0,
+  "retry_wait_seconds": 5.0001,
+  "rate_limit_wait_seconds": 0,
+  "stages": {
+    "extraction": {
+      "seconds": 5.898,
+      "provider_seconds": 0,
+      "retry_wait_seconds": 0,
+      "local_seconds": 5.898
+    },
+    "model_grouping": {
+      "seconds": 10.1964,
+      "provider_seconds": 5.1954,
+      "retry_wait_seconds": 5.0001,
+      "local_seconds": 0.0009
+    },
+    "question_tree": {
+      "seconds": 0.0009,
+      "provider_seconds": 0,
+      "retry_wait_seconds": 0,
+      "local_seconds": 0.0009
+    }
+  },
+  "bottleneck": {
+    "stage": "model_grouping",
+    "component": "provider_seconds",
+    "seconds": 10.1964,
+    "provider_seconds": 5.1954,
+    "retry_wait_seconds": 5.0001,
+    "local_seconds": 0.0009
+  },
+  "failed_stage": "model_grouping",
+  "planner": null,
+  "planner_fallback": null,
+  "embedding_model": null,
+  "group_count": null,
+  "coverage_cleanup": null,
+  "usage_unknown_requests": 2,
+  "total_seconds": 16.0953,
+  "request_seconds": 5.1954,
+  "avg_seconds_per_request": 2.5977,
+  "avg_rpm": 7.46,
+  "avg_input_tpm": 0.0,
+  "peak_60s_rpm": 2,
+  "peak_60s_input_tpm": 0,
+  "peak_60s_total_tpm": 0,
+  "known_cost_usd": 0,
+  "cost_usd": null,
+  "requests": [
+    {
+      "provider": "gemini",
+      "model": "gemini-3.5-flash-lite",
+      "stage": "model_grouping",
+      "started_at": "2026-12-16T21:08:44.045510+00:00",
+      "prompt_bytes": 6066,
+      "input_tokens": null,
+      "output_tokens": null,
+      "total_tokens": null,
+      "cost_usd": null,
+      "status": "failed",
+      "http_status": 503,
+      "error": "This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.",
+      "rate_limit_headers": {},
+      "seconds": 3.0458
+    },
+    {
+      "provider": "gemini",
+      "model": "gemini-3.5-flash-lite",
+      "stage": "model_grouping",
+      "started_at": "2026-12-16T21:08:52.091419+00:00",
+      "prompt_bytes": 6066,
+      "input_tokens": null,
+      "output_tokens": null,
+      "total_tokens": null,
+      "cost_usd": null,
+      "status": "failed",
+      "http_status": 503,
+      "error": "This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.",
+      "rate_limit_headers": {},
+      "seconds": 2.1496
+    }
+  ]
+}

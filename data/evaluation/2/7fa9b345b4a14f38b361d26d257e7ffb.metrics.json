@@ -1,0 +1,161 @@
+{
+  "benchmark_id": "647a1a7beea0",
+  "source_name": "Political History of Pakistan.pptx",
+  "source_sha256": "11108fee85ba10073c9cd9131bd57c85064d45bd41de4bf32581ff9b4df626e3",
+  "slides": [
+    1,
+    10
+  ],
+  "benchmark_provider": "gemini",
+  "benchmark_model": "gemini-3.5-flash-lite",
+  "benchmark_endpoint": null,
+  "benchmark_cache": "Deckly response cache bypassed",
+  "max_output_tokens": 1800,
+  "max_retry_wait_seconds": 5,
+  "prompt_byte_budget": 0,
+  "extraction_shared": true,
+  "repeat": 1,
+  "approach": "embedding",
+  "phase": "methods",
+  "started_at": "2026-12-16T21:03:16.339752+00:00",
+  "status": "success",
+  "quality": {
+    "source_units": 20,
+    "placed_units": 20,
+    "source_coverage": 1.0,
+    "duplicate_ids": 0,
+    "unknown_ids": 0,
+    "verbatim_source_units": 20,
+    "formulas_preserved": 0,
+    "formulas_total": 0,
+    "defined_terms_preserved": 0,
+    "defined_terms_total": 0,
+    "visuals_preserved": 0,
+    "visuals_total": 0,
+    "study_cards": 7,
+    "groups_with_content": 7,
+    "tree_nodes": 10,
+    "question_nodes": 10,
+    "tree_depth": 3,
+    "split_source_slides": 0,
+    "source_order_inversions": 0,
+    "plan_bytes": 3931
+  },
+  "question_style": "curiosity",
+  "request_count": 1,
+  "failed_requests": 0,
+  "cache_hits": 0,
+  "input_tokens": 764,
+  "output_tokens": 294,
+  "total_tokens": 1058,
+  "reasoning_tokens": 0,
+  "prompt_bytes": 3273,
+  "rate_limited_requests": 0,
+  "retry_wait_seconds": 0,
+  "rate_limit_wait_seconds": 0,
+  "stages": {
+    "extraction": {
+      "seconds": 0.0532,
+      "provider_seconds": 0,
+      "retry_wait_seconds": 0,
+      "local_seconds": 0.0532
+    },
+    "embedding": {
+      "seconds": 0.2227,
+      "provider_seconds": 0,
+      "retry_wait_seconds": 0,
+      "local_seconds": 0.2227
+    },
+    "local_grouping": {
+      "seconds": 0.0003,
+      "provider_seconds": 0,
+      "retry_wait_seconds": 0,
+      "local_seconds": 0.0003
+    },
+    "evidence_selection": {
+      "seconds": 0.0008,
+      "provider_seconds": 0,
+      "retry_wait_seconds": 0,
+      "local_seconds": 0.0008
+    },
+    "model_hierarchy": {
+      "seconds": 7.0419,
+      "provider_seconds": 7.0416,
+      "retry_wait_seconds": 0,
+      "local_seconds": 0.0003
+    },
+    "question_tree": {
+      "seconds": 0.0003,
+      "provider_seconds": 0,
+      "retry_wait_seconds": 0,
+      "local_seconds": 0.0003
+    },
+    "coverage_validation": {
+      "seconds": 0.0002,
+      "provider_seconds": 0,
+      "retry_wait_seconds": 0,
+      "local_seconds": 0.0002
+    },
+    "slide_plan": {
+      "seconds": 0.0001,
+      "provider_seconds": 0,
+      "retry_wait_seconds": 0,
+      "local_seconds": 0.0001
+    },
+    "slide_cards_and_fidelity_checks": {
+      "seconds": 0.0007,
+      "provider_seconds": 0,
+      "retry_wait_seconds": 0,
+      "local_seconds": 0.0007
+    }
+  },
+  "bottleneck": {
+    "stage": "model_hierarchy",
+    "component": "provider_seconds",
+    "seconds": 7.0419,
+    "provider_seconds": 7.0416,
+    "retry_wait_seconds": 0,
+    "local_seconds": 0.0003
+  },
+  "failed_stage": null,
+  "planner": "local",
+  "planner_fallback": null,
+  "embedding_model": "sentence-transformers/all-MiniLM-L6-v2",
+  "group_count": 7,
+  "coverage_cleanup": {
+    "invalid_ids": 0,
+    "duplicate_ids": 0,
+    "repaired_ids": 0
+  },
+  "usage_unknown_requests": 0,
+  "total_seconds": 7.3202,
+  "request_seconds": 7.0416,
+  "avg_seconds_per_request": 7.0416,
+  "avg_rpm": 8.2,
+  "avg_input_tpm": 6262.11,
+  "peak_60s_rpm": 1,
+  "peak_60s_input_tpm": 764,
+  "peak_60s_total_tpm": 1058,
+  "known_cost_usd": 0,
+  "cost_usd": null,
+  "requests": [
+    {
+      "provider": "gemini",
+      "model": "gemini-3.5-flash-lite",
+      "stage": "model_hierarchy",
+      "started_at": "2026-12-16T21:03:16.564116+00:00",
+      "prompt_bytes": 3273,
+      "input_tokens": 764,
+      "output_tokens": 294,
+      "total_tokens": 1058,
+      "cost_usd": null,
+      "status": "success",
+      "rate_limit_headers": {},
+      "reasoning_tokens": null,
+      "served_model": "gemini-3.5-flash-lite",
+      "served_endpoint": null,
+      "finish_reason": "STOP",
+      "seconds": 7.0416
+    }
+  ]
+}

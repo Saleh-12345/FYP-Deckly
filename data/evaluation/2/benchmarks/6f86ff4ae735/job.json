@@ -1,0 +1,1 @@
+{"id": "6f86ff4ae735", "status": "finished", "source_name": "Pakistan_Cultural_Diversity (1).pptx", "created_at": "2026-12-16T21:00:36.765564+00:00", "slides": [1, 10], "methods": ["single", "stepwise", "hybrid", "embedding", "retrieval", "local"], "model": "gemini-3.5-flash-lite", "provider": "gemini", "total": 6, "completed": 6, "message": "6 results · 2 failed"}

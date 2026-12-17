@@ -1,0 +1,7 @@
+method,total_runs,completed_runs,full_usage_runs,median_seconds,median_prompt_bytes,median_input_tokens,median_output_tokens,rate_limited_attempts,failed_attempts
+single,1,1,1,8.8934,5260,1176,415,0,0
+stepwise,1,1,0,18.1821,8086,,,0,1
+hybrid,1,0,0,,,,,0,2
+embedding,1,1,0,18.4428,7784,,,0,1
+retrieval,1,1,0,15.2397,7522,,,0,1
+local,1,1,1,5.6699,0,0,0,0,0

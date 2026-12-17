@@ -1,0 +1,1 @@
+{"id": "647a1a7beea0", "status": "finished", "source_name": "Political History of Pakistan.pptx", "created_at": "2026-12-16T21:02:25.221055+00:00", "slides": [1, 10], "methods": ["single", "stepwise", "hybrid", "embedding", "retrieval", "local"], "model": "gemini-3.5-flash-lite", "provider": "gemini", "total": 6, "completed": 6, "message": "6 results · 0 failed"}

@@ -1,0 +1,131 @@
+{
+  "benchmark_id": "6f86ff4ae735",
+  "source_name": "Pakistan_Cultural_Diversity (1).pptx",
+  "source_sha256": "136373e4a1d5ee553e7d2c8f7ba319efac779552d651042479df4520f3d55fd9",
+  "slides": [
+    1,
+    10
+  ],
+  "benchmark_provider": "gemini",
+  "benchmark_model": "gemini-3.5-flash-lite",
+  "benchmark_endpoint": null,
+  "benchmark_cache": "Deckly response cache bypassed",
+  "max_output_tokens": 1800,
+  "max_retry_wait_seconds": 5,
+  "prompt_byte_budget": 0,
+  "extraction_shared": true,
+  "repeat": 1,
+  "approach": "retrieval",
+  "phase": "methods",
+  "started_at": "2026-12-16T21:01:37.832735+00:00",
+  "status": "failed",
+  "error": "Model request failed: gemini: HTTP 503 - This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.; gemini: HTTP 503 - This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.",
+  "request_count": 2,
+  "failed_requests": 2,
+  "cache_hits": 0,
+  "input_tokens": 0,
+  "output_tokens": 0,
+  "total_tokens": 0,
+  "reasoning_tokens": 0,
+  "prompt_bytes": 5748,
+  "rate_limited_requests": 0,
+  "retry_wait_seconds": 5.0003,
+  "rate_limit_wait_seconds": 0,
+  "stages": {
+    "extraction": {
+      "seconds": 22.1975,
+      "provider_seconds": 0,
+      "retry_wait_seconds": 0,
+      "local_seconds": 22.1975
+    },
+    "embedding": {
+      "seconds": 0.2711,
+      "provider_seconds": 0,
+      "retry_wait_seconds": 0,
+      "local_seconds": 0.2711
+    },
+    "local_grouping": {
+      "seconds": 0.0003,
+      "provider_seconds": 0,
+      "retry_wait_seconds": 0,
+      "local_seconds": 0.0003
+    },
+    "evidence_selection": {
+      "seconds": 0.002,
+      "provider_seconds": 0,
+      "retry_wait_seconds": 0,
+      "local_seconds": 0.002
+    },
+    "model_hierarchy": {
+      "seconds": 10.5388,
+      "provider_seconds": 5.5383,
+      "retry_wait_seconds": 5.0003,
+      "local_seconds": 0.0002
+    },
+    "question_tree": {
+      "seconds": 0.0001,
+      "provider_seconds": 0,
+      "retry_wait_seconds": 0,
+      "local_seconds": 0.0001
+    }
+  },
+  "bottleneck": {
+    "stage": "extraction",
+    "component": "local_seconds",
+    "seconds": 22.1975,
+    "provider_seconds": 0,
+    "retry_wait_seconds": 0,
+    "local_seconds": 22.1975
+  },
+  "failed_stage": "model_hierarchy",
+  "planner": null,
+  "planner_fallback": null,
+  "embedding_model": "sentence-transformers/all-MiniLM-L6-v2",
+  "group_count": null,
+  "coverage_cleanup": null,
+  "usage_unknown_requests": 2,
+  "total_seconds": 33.0098,
+  "request_seconds": 5.5383,
+  "avg_seconds_per_request": 2.7691,
+  "avg_rpm": 3.64,
+  "avg_input_tpm": 0.0,
+  "peak_60s_rpm": 2,
+  "peak_60s_input_tpm": 0,
+  "peak_60s_total_tpm": 0,
+  "known_cost_usd": 0,
+  "cost_usd": null,
+  "requests": [
+    {
+      "provider": "gemini",
+      "model": "gemini-3.5-flash-lite",
+      "stage": "model_hierarchy",
+      "started_at": "2026-12-16T21:01:38.092879+00:00",
+      "prompt_bytes": 2874,
+      "input_tokens": null,
+      "output_tokens": null,
+      "total_tokens": null,
+      "cost_usd": null,
+      "status": "failed",
+      "http_status": 503,
+      "error": "This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.",
+      "rate_limit_headers": {},
+      "seconds": 2.589
+    },
+    {
+      "provider": "gemini",
+      "model": "gemini-3.5-flash-lite",
+      "stage": "model_hierarchy",
+      "started_at": "2026-12-16T21:01:45.697655+00:00",
+      "prompt_bytes": 2874,
+      "input_tokens": null,
+      "output_tokens": null,
+      "total_tokens": null,
+      "cost_usd": null,
+      "status": "failed",
+      "http_status": 503,
+      "error": "This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.",
+      "rate_limit_headers": {},
+      "seconds": 2.9493
+    }
+  ]
+}

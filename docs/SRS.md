@@ -43,12 +43,13 @@ Deckly shall:
 - accept `.ppt`, `.pptx`, `.pdf`, and `.docx` uploads;
 - extract PowerPoint text/tables/grouped shapes and picture content, PDF page text, and DOCX paragraph/table text;
 - preserve PowerPoint pictures and attempt local OCR through RapidOCR; report that scanned PDF pages and DOCX images are not OCR-processed;
-- build a question pyramid using a selected method;
+- build main Home/Results/Engineering question pyramids with Title Hybrid as the default method;
+- compare selected methods on the Evaluation page, with evaluation data stored separately from main results;
 - validate source-unit placement and formula/term retention;
 - create a text slide plan using a local or LLM planner;
 - save, reopen, and list completed runs;
 - compare pipeline methods, provider/model settings, timing, source coverage, and quality metrics;
-- support authenticated benchmark owners and blind reviewer studies.
+- support owner-scoped benchmark/review workflows and blind reviewer studies; local loopback sign-ins use one shared identity.
 
 The MVS does not require a rendered `.pptx` study deck, course-wide aggregation, or revision chat. Those items remain planned.
 
@@ -81,7 +82,7 @@ flowchart LR
   API --> EV[Benchmarks and blind reviews]
 ```
 
-The implementation uses a static HTML/JavaScript browser client, FastAPI, Python pipeline modules, a local JSON/SQLite store, and optional external LLM APIs.
+The implementation uses a static HTML/JavaScript browser client, FastAPI, Python pipeline modules, separate local JSON/SQLite stores for main and evaluation data, and optional external LLM APIs.
 
 ### 2.2 Implemented/Planned Methodology
 
@@ -101,7 +102,7 @@ The implementation uses a static HTML/JavaScript browser client, FastAPI, Python
 | Gold ARI/AMI | Planned external gold-set scoring | **Not implemented.** `score_structure.py` has no ARI/AMI; its function reports source-fidelity and tree metrics. |
 | Gold engagement scoring | Planned human/automated scoring module | **Stubbed.** `evaluation/score_engagement.py` is empty. The blind-review workflow is implemented and collects five-category human ratings. |
 
-The baseline before tuning is **Single prompt**. The remaining approaches are comparison candidates, not all at the same maturity: all six pyramid methods are registered; only provider-dependent methods require a configured provider.
+The main upload workflow defaults to **Title Hybrid**. **Single prompt** remains the primary LLM benchmark baseline; the other approaches are comparison candidates, not all at the same maturity. All six pyramid methods are registered; only provider-dependent methods require a configured provider.
 
 ### 2.3 Technology and Constraints
 
@@ -112,7 +113,8 @@ The baseline before tuning is **Single prompt**. The remaining approaches are co
 - FastEmbed for MiniLM embedding methods.
 - Optional providers: OpenRouter, Gemini, Groq, Mistral, and OpenCode.
 - `.env` for provider keys and model overrides.
-- SQLite for users/sessions/reviews and JSON files for outputs, metrics, and benchmarks.
+- Main uploads/results are stored under `data/uploads/` and `data/outputs/`; evaluation benchmarks, plans, and reviews use the separate `data/evaluation/` scope.
+- SQLite stores local accounts/sessions and evaluation reviews; JSON files store main results, metrics, and evaluation benchmark data.
 - Default local server URL: `127.0.0.1:8000`.
 - Maximum benchmark upload size: 30 MB.
 
@@ -136,9 +138,9 @@ The baseline before tuning is **Single prompt**. The remaining approaches are co
 |---|---|---:|---|
 | `/api/auth/register`, `/api/auth/login`, `/api/auth/logout`, `/api/auth/me` | POST/GET | Account and cookie sessions | Implemented |
 | `/api/health` | GET | Configured-provider status | Implemented |
-| `/api/run` | POST | Upload `.ppt`, `.pptx`, `.pdf`, or `.docx` and select an approach | Implemented |
+| `/api/run` | POST | Upload `.ppt`, `.pptx`, `.pdf`, or `.docx`; run the selected approach, defaulting to Title Hybrid | Implemented |
 | `/api/uploads/check` | POST | Check whether a successful upload has the same SHA-256 fingerprint | Implemented |
-| `/api/history`, `/api/history/{run_id}` | GET | List/open saved runs | Implemented |
+| `/api/history`, `/api/history/{run_id}` | GET | List main-scope Title Hybrid runs and open saved transformations by ID | Implemented |
 | `/api/metrics` | GET | Saved run and request metrics | Implemented |
 | `/api/evaluation/benchmarks` | POST/GET | Start/list benchmarks | Implemented |
 | `/api/evaluation/benchmarks/{id}` and `/results.csv` | GET | Read/export a benchmark | Implemented |
@@ -173,14 +175,14 @@ Priorities: **Must-Have** is required for the Mid Defense MVS; **Should-Have** i
 | FR-16 | Fall back from a failed LLM slide plan to a deterministic local plan. | Must-Have | Implemented | TC-15 |
 | FR-17 | Render source images and generated content in the result viewer. | Should-Have | Implemented | TC-16 |
 | FR-18 | Save successful and failed metrics; save successful transformations as JSON. | Must-Have | Implemented | TC-17 |
-| FR-19 | List and reopen saved runs. | Should-Have | Implemented | TC-18 |
+| FR-19 | List main-scope Title Hybrid runs and reopen saved transformations by ID. | Should-Have | Implemented | TC-18 |
 | FR-20 | Report provider key availability and supported configured providers. | Should-Have | Implemented | TC-19 |
 | FR-21 | Support provider fallback, retry limits, retry waits, and disk response caching. | Should-Have | In Progress / MVS | TC-20 |
 | FR-22 | Pin benchmark providers/models and reject substituted served models. | Must-Have | Implemented | TC-21 |
 | FR-23 | Run repeated benchmarks with the same extraction source and export CSV/JSON. | Must-Have | Implemented | TC-22 |
 | FR-24 | Run optional local/LLM planner A/B comparison. | Should-Have | Implemented | TC-23 |
 | FR-25 | Support source-fidelity, blind review, and benchmark quality fields. | Must-Have | In Progress / MVS | TC-24 |
-| FR-26 | Support account registration, login, sessions, and owner-scoped benchmarks/reviews. | Should-Have | Implemented | TC-25 |
+| FR-26 | Support loopback shared-identity sign-in and owner-scoped benchmarks/reviews. | Should-Have | Implemented | TC-25 |
 | FR-27 | Export standalone HTML/.pptx deck. | Could-Have | Planned | TC-32 |
 | FR-28 | Automatic ARI/AMI scoring against a gold set. | Could-Have | Planned | TC-33 |
 | FR-29 | Context-window budgeting and long-deck chunking. | Should-Have | In Progress / MVS | TC-30 |
@@ -194,14 +196,14 @@ Priorities: **Must-Have** is required for the Mid Defense MVS; **Should-Have** i
 | NFR-2 | **Upload security:** reject unsupported files and limit benchmark uploads. | 100% of unsupported extensions return 400; benchmark payload >30 MB returns 400. | Implemented in current routes |
 | NFR-3 | **Network exposure:** document and use loopback binding for local MVS. | Default launch is `127.0.0.1:8000`; hosted deployment needs auth/TLS. | Implemented/configurable |
 | NFR-4 | **Privacy:** uploaded deck content is disclosed before external-provider use. | README/UI states third-party provider transmission; no provider call is made by Local-only. | In Progress / MVS |
-| NFR-5 | **Data protection:** passwords use scrypt; sessions use random tokens and expire in 14 days. | Account test verifies wrong-password rejection and session/owner behavior. | Implemented |
+| NFR-5 | **Local access:** loopback sign-in accepts any non-empty username/password and maps them to the shared local identity. | `test_local_sign_in_accepts_any_credentials_for_one_shared_account`; this bypass is loopback-only. | Implemented |
 | NFR-6 | **Reliability:** residual missing units are reported; they are never presented as placed. | 100% of extracted IDs equal placed IDs plus `missing` in test data. | Implemented |
 | NFR-7 | **Reliability:** invalid, duplicate, and invented IDs do not enter the cleaned pyramid. | Unit test TC-12/TC-13 must pass for seeded invalid/duplicate/missing values. | Implemented |
 | NFR-8 | **Provider resilience:** at least one fallback provider is attempted according to configured lane order. | With pinned-provider tests and provider failures, the next configured provider is attempted or a clear 502/LLM error is returned. | In Progress / MVS |
 | NFR-9 | **Cache correctness:** normal mode may cache disk responses; pinned benchmarks must bypass cache. | Pinned test makes zero cache hits and rejects model mismatch. | Implemented |
 | NFR-10 | **Performance:** report, rather than promise, total and per-stage timing. | Each run/benchmark records extraction, question-tree, validation, plan, request, retry, and bottleneck timings. | Implemented |
 | NFR-11 | **Performance:** Local-only transformation shall make zero provider requests. | TC-11 records `request_count = 0`; no provider key is required. | Implemented |
-| NFR-12 | **Usability:** primary upload-to-result flow shall require no technical controls. | Test: a student opens Home, selects one supported file, selects a method, and clicks Transform. | In Progress / MVS |
+| NFR-12 | **Usability:** primary upload-to-result flow shall work with the default method without requiring a selection. | Test: a student opens Home, selects one supported file, and clicks Transform; Title Hybrid is used. | Implemented |
 | NFR-13 | **Maintainability:** prompts and methods are modular and text-backed. | Each method implementation is separate; prompts live in `app/prompts/`. | Implemented |
 | NFR-14 | **Maintainability:** benchmark metrics remain reproducible. | A report pins provider/model/endpoint/output limit; cache is bypassed for pinned runs. | Implemented |
 | NFR-15 | **Ethical use:** output is identified as a study aid, not a factual-validation or grading system. | SRS/UI documentation identifies coverage and missed-detail limitations. | In Progress / MVS |
@@ -213,11 +215,11 @@ Priorities: **Must-Have** is required for the Mid Defense MVS; **Should-Have** i
 
 | ID | Actor | Flow | Exceptions | Requirements |
 |---|---|---|---|---|
-| UC-1 | Student | Upload `.ppt`, `.pptx`, `.pdf`, or `.docx`, choose method, transform, open result. | Unsupported file 400; `.ppt` without LibreOffice or Windows PowerPoint reports its requirement; provider failure 502; no units 400. | FR-1–FR-15 |
+| UC-1 | Student | Upload `.ppt`, `.pptx`, `.pdf`, or `.docx`; the main workflow uses the selected method and opens the result. | Unsupported file 400; `.ppt` without LibreOffice or Windows PowerPoint reports its requirement; provider failure 502; no units 400. | FR-1–FR-15 |
 | UC-2 | Researcher | Start benchmark, select repeats/model/method, inspect CSV/JSON. | Missing key, unpinned model, duplicate method, or active job rejection. | FR-22–FR-24 |
 | UC-3 | Review owner | Create blind review from successful benchmark plans. | Incomplete benchmark or mismatched settings 400. | FR-25 |
 | UC-4 | Reviewer | Open bearer-link task, rate plans and submit. | Results remain locked until every invite submits. | FR-25 |
-| UC-5 | Student | Register/login, list previous runs, reopen a result. | Unauthorized eval routes 401/404; missing result 404. | FR-18–FR-19, FR-26 |
+| UC-5 | Student | Sign in on loopback, list main-scope Title Hybrid runs, and reopen a result. | Evaluation runs remain outside main history; missing result 404. | FR-18–FR-19, FR-26 |
 
 ## 7. Requirement-to-Test Traceability
 
@@ -244,7 +246,7 @@ Latest local test run: **17 repository tests passed; 0 failed**.
 | TC-15 | FR-15, FR-16 | Unit/integration | `test_local_floyd_plan_starts_with...`; local and LLM plan code | Plan contains source content and local fallback on LLM failure. | Partial |
 | TC-16 | FR-17 | System/UI | Result viewer/visual rendering | Cards show generated content and original pictures. | Not started |
 | TC-17 | FR-18 | Unit/integration | Metrics and result JSON code; benchmark test | Success/failure metrics and JSON files are saved. | Partial |
-| TC-18 | FR-19 | Integration | `/api/history` and `/api/history/{run_id}` | History lists and reopens saved runs; missing run 404. | Not started |
+| TC-18 | FR-19 | Integration | `test_main_history_only_lists_title_hybrid_from_main_storage`; `/api/history` routes | Main history lists only Title Hybrid runs and does not expose evaluation runs. | Passed |
 | TC-19 | FR-20 | Integration | `/api/health` provider status | Boolean key status matches environment. | Not started |
 | TC-20 | FR-21 | Unit/integration | Provider retry/cache implementation | Normal cache hit avoids call; provider fallback is bounded. | Partial implementation; no full test |
 | TC-21 | FR-22 | Unit | `test_pinned_run_rejects_a_substituted_model_and_bypasses_cache` | Model mismatch raises; cache bypass and served model are recorded. | Passed |

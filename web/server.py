@@ -128,7 +128,8 @@ def health():
 
 
 @app.post("/api/run")
-def run(file: UploadFile = File(...), approach: str = Form("single"), user=Depends(current_user)):
+def run(file: UploadFile = File(...), user=Depends(current_user)):
+    approach = "hybrid"
     name = file.filename or "deck"
     extension = Path(name).suffix.casefold()
     if extension not in SUPPORTED_EXTENSIONS:
