@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Optional
 
 import httpx
-from fastapi import Cookie, Depends, FastAPI, File, Form, HTTPException, Response, UploadFile
+from fastapi import Cookie, Depends, FastAPI, File, Form, HTTPException, Request, Response, UploadFile
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
@@ -22,6 +22,7 @@ if _env.exists():
             os.environ.setdefault(k.strip(), v.strip().strip('"').strip("'"))
 
 from app import accounts  # noqa: E402
+from app.local_guest import local_guest  # noqa: E402
 from app.pipeline.extract import SUPPORTED_EXTENSIONS  # noqa: E402
 from app.pipeline.run_deck import NotBuilt, run_deck  # noqa: E402
 
@@ -67,7 +68,9 @@ def auth_config():
 
 
 @app.post("/api/auth/register")
-def register(body: Creds, response: Response):
+def register(body: Creds, response: Response, request: Request):
+    if guest := local_guest(request):
+        return _start_session(response, guest)
     if len(body.password) < 8:
         raise HTTPException(400, "Use a password with at least 8 characters.")
     try:
@@ -78,7 +81,9 @@ def register(body: Creds, response: Response):
 
 
 @app.post("/api/auth/login")
-def login(body: Creds, response: Response):
+def login(body: Creds, response: Response, request: Request):
+    if guest := local_guest(request):
+        return _start_session(response, guest)
     try:
         user = accounts.login(_clean_email(body.email), body.password)
     except ValueError as e:

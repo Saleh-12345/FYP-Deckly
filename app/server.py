@@ -9,11 +9,12 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
 
-from fastapi import Cookie, Depends, FastAPI, File, Form, HTTPException, Response, UploadFile
+from fastapi import Cookie, Depends, FastAPI, File, Form, HTTPException, Request, Response, UploadFile
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from app import accounts
+from app.local_guest import local_guest
 from app.evaluation_api import build_router, read_json, restore_saved_slides
 from app.metrics import save_metrics, summarize, with_latency_breakdown
 from app.llm import LLMError, providers_status
@@ -64,7 +65,9 @@ def auth_config():
 
 
 @app.post("/api/auth/register")
-def register(body: Creds, response: Response):
+def register(body: Creds, response: Response, request: Request):
+    if guest := local_guest(request):
+        return _start_session(response, guest)
     try:
         user = accounts.register(_clean_email(body.email), body.password, body.name.strip())
     except ValueError as e:
@@ -73,7 +76,9 @@ def register(body: Creds, response: Response):
 
 
 @app.post("/api/auth/login")
-def login(body: Creds, response: Response):
+def login(body: Creds, response: Response, request: Request):
+    if guest := local_guest(request):
+        return _start_session(response, guest)
     try:
         user = accounts.login(_clean_email(body.email), body.password)
     except ValueError as e:
@@ -150,8 +155,9 @@ def history(user=Depends(current_user)):
             except (OSError, ValueError):
                 result = {}
             approach = (result.get("meta") or {}).get("approach") or result.get("approach")
-            if approach:
-                run["approach"] = approach
+            if approach != "hybrid":
+                continue
+            run["approach"] = approach
             runs.append(run)
 
         # Include older saved transformations created before the history index existed.
@@ -172,8 +178,9 @@ def history(user=Depends(current_user)):
                 "transformed_at": result.get("transformed_at") or datetime.fromtimestamp(path.stat().st_mtime, timezone.utc).isoformat(),
             }
             approach = (result.get("meta") or {}).get("approach") or result.get("approach")
-            if approach:
-                run["approach"] = approach
+            if approach != "hybrid":
+                continue
+            run["approach"] = approach
             runs.append(run)
     runs.sort(key=lambda item: item["transformed_at"], reverse=True)
     return {"runs": runs}
