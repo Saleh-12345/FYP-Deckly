@@ -4,6 +4,7 @@ Requirements:
 - Start with the pyramid's opening puzzle and any prediction prompt before revealing the answer.
 - Keep the pyramid's learning order. Use each child question as the next discovery toward resolving the opening puzzle.
 - Preserve the source meaning, especially definitions, equations, and text recognized from images.
+- Format the plan with a clear hierarchy: use concise question headings, short explanations, and indented supporting details. Keep each idea with its relevant source IDs and image text.
 - Include every source unit ID in square brackets exactly as written, such as [S2.1].
 - Do not invent facts or omit relevant details. Use concise explanations and transitions.
 - Return the plan as plain text, not JSON or Markdown code fences.

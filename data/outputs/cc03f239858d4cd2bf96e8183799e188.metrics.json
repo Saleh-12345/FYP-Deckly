@@ -1,0 +1,117 @@
+{
+  "request_count": 1,
+  "failed_requests": 0,
+  "cache_hits": 0,
+  "input_tokens": 1189,
+  "output_tokens": 5470,
+  "total_tokens": 6659,
+  "reasoning_tokens": 4738,
+  "prompt_bytes": 5143,
+  "rate_limited_requests": 0,
+  "retry_wait_seconds": 0,
+  "rate_limit_wait_seconds": 0,
+  "stages": {
+    "extraction": {
+      "seconds": 5.9199,
+      "provider_seconds": 0,
+      "retry_wait_seconds": 0,
+      "local_seconds": 5.9199
+    },
+    "local_grouping": {
+      "seconds": 0.0028,
+      "provider_seconds": 0,
+      "retry_wait_seconds": 0,
+      "local_seconds": 0.0028
+    },
+    "evidence_selection": {
+      "seconds": 0.014,
+      "provider_seconds": 0,
+      "retry_wait_seconds": 0,
+      "local_seconds": 0.014
+    },
+    "model_hierarchy": {
+      "seconds": 69.1052,
+      "provider_seconds": 69.0989,
+      "retry_wait_seconds": 0,
+      "local_seconds": 0.0063
+    },
+    "question_tree": {
+      "seconds": 0.0028,
+      "provider_seconds": 0,
+      "retry_wait_seconds": 0,
+      "local_seconds": 0.0028
+    },
+    "coverage_validation": {
+      "seconds": 0.0029,
+      "provider_seconds": 0,
+      "retry_wait_seconds": 0,
+      "local_seconds": 0.0029
+    },
+    "slide_plan": {
+      "seconds": 0.0007,
+      "provider_seconds": 0,
+      "retry_wait_seconds": 0,
+      "local_seconds": 0.0007
+    },
+    "slide_cards_and_fidelity_checks": {
+      "seconds": 0.0025,
+      "provider_seconds": 0,
+      "retry_wait_seconds": 0,
+      "local_seconds": 0.0025
+    }
+  },
+  "bottleneck": {
+    "stage": "model_hierarchy",
+    "component": "provider_seconds",
+    "seconds": 69.1052,
+    "provider_seconds": 69.0989,
+    "retry_wait_seconds": 0,
+    "local_seconds": 0.0063
+  },
+  "failed_stage": null,
+  "planner": "local",
+  "planner_fallback": null,
+  "embedding_model": null,
+  "group_count": 14,
+  "coverage_cleanup": {
+    "invalid_ids": 0,
+    "duplicate_ids": 0,
+    "repaired_ids": 0
+  },
+  "usage_unknown_requests": 0,
+  "total_seconds": 75.0526,
+  "request_seconds": 69.0989,
+  "avg_seconds_per_request": 69.0989,
+  "avg_rpm": 0.8,
+  "avg_input_tpm": 950.53,
+  "peak_60s_rpm": 1,
+  "peak_60s_input_tpm": 1189,
+  "peak_60s_total_tpm": 6659,
+  "known_cost_usd": 0,
+  "cost_usd": 0,
+  "requests": [
+    {
+      "provider": "openrouter",
+      "model": "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+      "stage": "model_hierarchy",
+      "started_at": "2026-12-17T10:52:08.031645+00:00",
+      "prompt_bytes": 5143,
+      "input_tokens": 1189,
+      "output_tokens": 5470,
+      "total_tokens": 6659,
+      "cost_usd": 0,
+      "status": "success",
+      "rate_limit_headers": {},
+      "reasoning_tokens": 4738,
+      "cost_source": "provider",
+      "served_model": "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+      "served_endpoint": "Nvidia",
+      "finish_reason": "stop",
+      "seconds": 69.0989
+    }
+  ],
+  "source_name": "Week11.Lecture 1(Audience Analysis).ppt",
+  "approach": "hybrid",
+  "started_at": "2026-12-17T10:52:02.094487+00:00",
+  "status": "success"
+}

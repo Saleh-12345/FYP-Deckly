@@ -1,4 +1,5 @@
 """Run one uploaded deck through extraction, pyramid building, and checks."""
+import json
 import time
 from pathlib import Path
 
@@ -52,11 +53,19 @@ def build_sections(units, approach, stats):
     return build_sections(units[:mid], approach, stats) + build_sections(units[mid:], approach, stats)
 
 
-def make_slides(pyramid, units, visuals):
-    """Group lecture content and recognized image text into topic/subtopic slide cards."""
+def make_slides(pyramid, units, visuals, formatted_content=None):
+    """Group source text and captioned visuals into ordered topic/subtopic slide cards."""
     by_id = {unit["id"]: unit["text"] for unit in units}
     slides, included = [], set()
     visuals_by_id = {visual["id"] for visual in visuals}
+    formatted_content = formatted_content or {}
+
+    def display_text(uid):
+        text = by_id[uid].removeprefix("[Text recognized in image]\n")
+        if (uid in visuals_by_id and text.startswith("[Image or diagram on slide ")
+                and text.endswith("; visual preserved.]")):
+            return ""
+        return text
 
     def add_card(node, topic, subtopic):
         ids = [uid for uid in node.get("ids", []) if uid in by_id and uid not in included]
@@ -65,9 +74,15 @@ def make_slides(pyramid, units, visuals):
         included.update(ids)
         content = []
         for uid in ids:
-            text = by_id[uid]
-            text = text.removeprefix("[Text recognized in image]\n")
-            content.append({"text": text, "visual_ids": [uid] if uid in visuals_by_id else []})
+            has_visual = uid in visuals_by_id
+            formatting = formatted_content.get(uid, {})
+            content.append({
+                "source_id": uid,
+                "heading": formatting.get("heading", ""),
+                "text": display_text(uid),
+                "visual_ids": [uid] if has_visual else [],
+                "visual_caption": formatting.get("visual_caption", ""),
+            })
         slides.append({
             "topic": topic or "Lecture topics",
             "subtopic": subtopic or "Key ideas",
@@ -101,11 +116,79 @@ def make_slides(pyramid, units, visuals):
             "subtopic": "Additional content",
             "title": "What else should you remember?",
             "content": [{
-                "text": by_id[unit["id"]].removeprefix("[Text recognized in image]\n"),
+                "text": display_text(unit["id"]),
                 "visual_ids": [unit["id"]] if unit["id"] in visuals_by_id else [],
+                "source_id": unit["id"],
+                "heading": formatted_content.get(unit["id"], {}).get("heading", ""),
+                "visual_caption": formatted_content.get(unit["id"], {}).get("visual_caption", ""),
             } for unit in remaining],
         })
     return slides
+
+
+def format_slide_content(slides, units, visuals, stats):
+    """Generate concise content headings and evidence-based captions for visuals."""
+    units_by_id = {unit["id"]: unit for unit in units}
+    units_by_slide = {}
+    for unit in units:
+        units_by_slide.setdefault(unit["slide"], []).append(unit)
+    visuals_by_id = {visual["id"]: visual for visual in visuals}
+    evidence = []
+    for slide in slides:
+        for item in slide["content"]:
+            uid = item["source_id"]
+            unit = units_by_id[uid]
+            visual = visuals_by_id.get(uid, {})
+            text = unit["text"].removeprefix("[Text recognized in image]\n")
+            if uid in visuals_by_id and text.startswith("[Image or diagram on slide "):
+                text = ""
+            related_text = [
+                source["text"].removeprefix("[Text recognized in image]\n")
+                for source in units_by_slide.get(unit["slide"], [])
+                if source.get("id") != uid and not source["text"].startswith("[")
+            ]
+            evidence.append({
+                "id": uid,
+                "topic": slide["topic"],
+                "slide_title": slide["title"],
+                "source_text": text[:900],
+                "nearby_text": " ".join(related_text)[:240],
+                "recognized_image_text": visual.get("ocr_text", "")[:360],
+                "has_visual": uid in visuals_by_id,
+            })
+
+    formatted = {}
+    with measure(stats, "slide_content_formatting"):
+        for start in range(0, len(evidence), 20):
+            batch = evidence[start:start + 20]
+            prompt = llm.prompt("slide_content_format.txt", ITEMS=json.dumps(batch, ensure_ascii=False))
+            requested = {item["id"]: item["has_visual"] for item in batch}
+
+            def valid_format(value):
+                entries = value.get("items") if isinstance(value, dict) else None
+                if not isinstance(entries, list) or len(entries) != len(requested):
+                    return False
+                returned = {item.get("id"): item for item in entries if isinstance(item, dict)}
+                if set(returned) != set(requested):
+                    return False
+                for uid, has_visual in requested.items():
+                    entry = returned[uid]
+                    if not isinstance(entry.get("heading"), str) or not entry["heading"].strip():
+                        return False
+                    if has_visual and (
+                        not isinstance(entry.get("visual_caption"), str)
+                        or not entry["visual_caption"].strip()
+                    ):
+                        return False
+                return True
+
+            result = llm.ask_json(prompt, "small", stats, validate=valid_format)
+            for entry in result["items"]:
+                formatted[entry["id"]] = {
+                    "heading": entry["heading"].strip(),
+                    "visual_caption": entry.get("visual_caption", "").strip(),
+                }
+    return formatted
 
 
 def run_deck(path, approach="single", stats=None, *, planner=None):
@@ -151,6 +234,9 @@ def run_extracted(source, approach, stats, *, planner=None, started=None):
         plan = write_plan(pyramid, units, stats, planner)
     with measure(stats, "slide_cards_and_fidelity_checks"):
         slides = make_slides(pyramid, units, visuals)
+        formatted = format_slide_content(slides, units, visuals, stats) if approach != "local" else {}
+        if formatted:
+            slides = make_slides(pyramid, units, visuals, formatted)
         details_missed = find_missed(units, terms, plan)
     stats.pop("failed_stage", None)
     seconds = time.perf_counter() - started

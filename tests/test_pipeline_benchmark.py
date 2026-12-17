@@ -8,7 +8,7 @@ from app.metrics import measure, summarize
 from app.pipeline import hybrid
 from app.pipeline.check_ids import ensure_all_placed
 from app.pipeline.curiosity import focus_questions
-from app.pipeline.run_deck import run_extracted
+from app.pipeline.run_deck import format_slide_content, make_slides, run_extracted
 from evaluation.score_structure import score
 
 
@@ -32,6 +32,70 @@ class PipelineBenchmarkTests(unittest.TestCase):
         self.assertEqual(quality["formulas_preserved"], 1)
         self.assertEqual(result["meta"]["metrics"]["request_count"], 0)
         self.assertEqual(result["meta"]["metrics"]["planner"], "local")
+
+    def test_visual_only_slide_hides_extraction_placeholder_and_keeps_caption(self):
+        units = [{"id": "S2.1", "slide": 2, "title": "Network flow", "text":
+                  "[Text recognized in image]\n[Image or diagram on slide 2; visual preserved.]"}]
+        tree = {"question": "How does the network flow?", "ids": ["S2.1"], "children": []}
+        visual = {"id": "S2.1", "slide": 2, "data_url": "data:image/png;base64,AA=="}
+
+        slides = make_slides(tree, units, [visual], {
+            "S2.1": {"heading": "Network flow", "visual_caption": "Flow through the network"},
+        })
+
+        self.assertEqual(slides[0]["content"], [{
+            "source_id": "S2.1", "heading": "Network flow", "text": "",
+            "visual_ids": ["S2.1"], "visual_caption": "Flow through the network",
+        }])
+
+    def test_slide_formatting_prompt_returns_bold_heading_and_caption(self):
+        visual = {"id": "S3.1", "slide": 3, "ocr_text": "A -> B -> C", "data_url": "private image bytes"}
+        units = [
+            {"id": "S3.1", "slide": 3, "title": "Path finding", "text": "[Text recognized in image]\nA -> B -> C"},
+            {"id": "S3.2", "slide": 3, "title": "Path finding", "text": "Each edge has a travel cost."},
+        ]
+        slides = [{
+            "topic": "Routes", "title": "How are paths compared?",
+            "content": [
+                {"source_id": "S3.1", "text": "A -> B -> C", "visual_ids": ["S3.1"]},
+                {"source_id": "S3.2", "text": "Each edge has a travel cost.", "visual_ids": []},
+            ],
+        }]
+        stats = {}
+        answer = {"items": [
+            {"id": "S3.1", "heading": "Example route", "visual_caption": "Path through three nodes"},
+            {"id": "S3.2", "heading": "Edges have travel costs"},
+        ]}
+        with patch.object(llm, "ask_json", return_value=answer) as ask_json:
+            formatted = format_slide_content(slides, units, [visual], stats)
+
+        self.assertEqual(formatted["S3.1"], {
+            "heading": "Example route", "visual_caption": "Path through three nodes",
+        })
+        self.assertEqual(formatted["S3.2"], {
+            "heading": "Edges have travel costs", "visual_caption": "",
+        })
+        prompt = ask_json.call_args.args[0]
+        self.assertIn("Each edge has a travel cost.", prompt)
+        self.assertIn("no more than 8 words", prompt)
+        self.assertNotIn("private image bytes", prompt)
+        self.assertIn("slide_content_formatting", stats["stage_seconds"])
+
+    def test_hybrid_results_get_ai_headings_even_with_the_local_plan_writer(self):
+        pyramid = {"question": "What connects these ideas?", "ids": ["S6.1", "S7.1"], "children": []}
+        formatted = {
+            "S6.1": {"heading": "Find paths between nodes", "visual_caption": ""},
+            "S7.1": {"heading": "Update the distance estimate", "visual_caption": ""},
+        }
+        with patch("app.pipeline.run_deck.build_sections", return_value=[pyramid]), \
+                patch("app.pipeline.run_deck.ensure_all_placed", return_value=(pyramid, [])), \
+                patch("app.pipeline.run_deck.focus_questions", return_value=pyramid), \
+                patch("app.pipeline.run_deck.write_plan", return_value=""), \
+                patch("app.pipeline.run_deck.format_slide_content", return_value=formatted) as format_content:
+            result = run_extracted(self.source, "hybrid", {}, planner="local")
+
+        format_content.assert_called_once()
+        self.assertEqual(result["slides"][0]["content"][0]["heading"], "Find paths between nodes")
 
     def test_hybrid_preserves_groups_the_model_omits_and_ignores_duplicate_group_ids(self):
         groups = [[slide] for slide in hybrid._source_slides(self.source[0])]

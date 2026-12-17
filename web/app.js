@@ -11,7 +11,7 @@
     "details_missed": ["F = ma"],              formulas or terms not found word for word in the plan
     "pyramid":        { "question": "...", "ids": [], "children": [ same shape, nested ] },
     "plan_text":      "Slide 1 ...",
-    "slides":         [ { topic, subtopic, title, content: [ { text, visual_ids } ] } ],
+    "slides":         [ { topic, subtopic, title, content: [ { heading, text, visual_ids, visual_caption } ] } ],
     "visuals":        [ { id, data_url } ],
     "meta":           { "approach": "single", "provider": "gemini", "tokens": 12345, "seconds": 18.4 }
   }
@@ -230,6 +230,89 @@ function fileExtension(name) {
   return index < 0 ? "" : name.slice(index).toLowerCase();
 }
 
+function splitSlideText(text, limit) {
+  const tokens = String(text).match(/\S+\s*/g) || [];
+  const parts = [];
+  let current = "";
+  tokens.forEach((token) => {
+    while (token.length > limit) {
+      if (current) {
+        parts.push(current.trimEnd());
+        current = "";
+      }
+      parts.push(token.slice(0, limit));
+      token = token.slice(limit);
+    }
+    if (current && current.length + token.length > limit) {
+      parts.push(current.trimEnd());
+      current = token.trimStart();
+    } else {
+      current += token;
+    }
+  });
+  if (current) parts.push(current.trimEnd());
+  return parts.length ? parts : [""];
+}
+
+function paginateSlideContent(sourceSlides, viewportWidth) {
+  const pageLimit = Math.max(220, Math.min(640, Math.round(viewportWidth * 0.52)));
+  const pages = [];
+
+  sourceSlides.forEach((slide) => {
+    const firstPage = pages.length;
+    let content = [];
+    let contentLength = 0;
+    const flush = () => {
+      if (!content.length) return;
+      pages.push({ ...slide, content });
+      content = [];
+      contentLength = 0;
+    };
+
+    (slide.content || []).forEach((item) => {
+      const visualIds = item.visual_ids || [];
+      if (item.text || !visualIds.length) {
+        const heading = item.heading || (visualIds.length ? "Supporting visual" : "Key point");
+        const textLimit = Math.max(140, pageLimit - heading.length);
+        splitSlideText(item.text || "", textLimit).forEach((text, index) => {
+          const entry = {
+            ...item,
+            heading: index ? heading + " (continued)" : heading,
+            text,
+            visual_ids: [],
+            visual_caption: "",
+          };
+          const itemLength = text.length + heading.length;
+          if (content.length && (content.length >= 3 || contentLength + itemLength > pageLimit)) flush();
+          content.push(entry);
+          contentLength += itemLength;
+        });
+      }
+
+      if (visualIds.length) {
+        flush();
+        visualIds.forEach((id) => {
+          pages.push({
+            ...slide,
+            content: [{
+              ...item,
+              heading: item.heading || "Supporting visual",
+              text: "",
+              visual_ids: [id],
+            }],
+          });
+        });
+      }
+    });
+
+    flush();
+    if (pages.length === firstPage) {
+      pages.push({ ...slide, content: [] });
+    }
+  });
+  return pages;
+}
+
 function initResult() {
   const resultParams = new URLSearchParams(location.search);
   if (resultParams.get("uploaded") === "success") {
@@ -245,12 +328,13 @@ function initResult() {
   } catch {
     data = null;
   }
-  const slides = data && data.slides || [];
-  if (!slides.length) {
+  const sourceSlides = data && data.slides || [];
+  if (!sourceSlides.length) {
     $("result-empty").hidden = false;
     return;
   }
 
+  const slides = paginateSlideContent(sourceSlides, window.innerWidth);
   const visualsById = Object.fromEntries((data.visuals || []).map((visual) => [visual.id, visual]));
   let currentSlide = 0;
 
@@ -259,33 +343,44 @@ function initResult() {
     $("slide-topic").textContent = slide.topic || "Lecture topic";
     $("slide-subtopic").textContent = slide.subtopic || "";
     $("slide-title").textContent = slide.title || "Key idea";
+    $("slide-count").textContent = "Slide " + (currentSlide + 1) + " of " + slides.length;
     $("previous-slide").disabled = currentSlide === 0;
     $("next-slide").disabled = currentSlide === slides.length - 1;
     const body = $("slide-content");
     body.replaceChildren();
     (slide.content || []).forEach((item) => {
-      const block = el("div", "slide-content-block", item.text || "");
+      const block = el("li", "slide-content-item");
+      block.append(el("h3", "slide-content-heading", item.heading || "Key point"));
+      if (item.text) block.append(el("p", "slide-content-text", item.text));
       (item.visual_ids || []).forEach((id) => {
         const visual = visualsById[id];
         if (!visual) return;
+        const caption = item.visual_caption || visual.caption || "Supporting visual";
+        const figure = el("figure", "slide-figure");
         const img = document.createElement("img");
         img.className = "slide-visual";
         img.src = visual.data_url;
-        img.alt = "Lecture diagram or image";
-        block.append(img);
+        img.alt = caption;
+        figure.append(img, el("figcaption", "slide-visual-caption", caption));
+        block.append(figure);
       });
       body.append(block);
     });
     const dots = $("slide-dots");
     dots.replaceChildren();
-    if (slides.length <= 12) slides.forEach((_, index) => {
+    let activeDot;
+    slides.forEach((_, index) => {
       const dot = el("button", "slide-dot" + (index === currentSlide ? " active" : ""), String(index + 1));
       dot.type = "button";
       dot.setAttribute("aria-label", "Show slide " + (index + 1));
       dot.setAttribute("aria-current", index === currentSlide ? "true" : "false");
       dot.addEventListener("click", () => { currentSlide = index; renderSlide(); });
+      if (index === currentSlide) activeDot = dot;
       dots.append(dot);
     });
+    if (slides.length > 12 && activeDot) {
+      activeDot.scrollIntoView({ block: "nearest", inline: "center", behavior: "smooth" });
+    }
   }
 
   $("previous-slide").addEventListener("click", () => {
