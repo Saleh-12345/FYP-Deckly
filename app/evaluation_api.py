@@ -273,6 +273,29 @@ def execute_job(path, deck, args, state):
                     STOP_EVENTS.pop(path, None)
 
 
+# Home, the comparison view and blind reviews all show slides from this composer when it has run.
+PREFERRED_COMPOSER = "teaching"
+
+
+def preferred_composition(batch, run_id, method=PREFERRED_COMPOSER):
+    """Return (folder, row) for the newest current composition of one saved plan by `method`."""
+    found = []
+    for report in (batch / "composition" / run_id).glob("runs/*/results.json"):
+        try:
+            rows = read_json(report)
+        except (OSError, ValueError):
+            continue
+        for row in rows:
+            if (row.get("method") == method and row.get("status") == "success"
+                    and row.get("composition_revision") == COMPOSITION_REVISION
+                    and row.get("artifact") and (report.parent / row["artifact"]).is_file()):
+                found.append((row.get("started_at", ""), report.parent, row))
+    if not found:
+        return None
+    _, folder, row = max(found, key=lambda item: item[0])
+    return folder, row
+
+
 def review_db(root):
     root.mkdir(parents=True, exist_ok=True)
     connection = sqlite3.connect(root / "reviews.sqlite3")
@@ -609,7 +632,11 @@ def build_router(output_root, current_user, legacy_root=lambda: None, uploads=la
         if not result.get("slides"):
             raise HTTPException(404, "This benchmark run has no exported study slides.")
         source = Path(result.get("source_name") or "study-slides").stem
-        return powerpoint_download(result, f"{source}-{row['approach']}-{run_id[:8]}.pptx")
+        name = f"{source}-{row['approach']}-{run_id[:8]}.pptx"
+        if composed := preferred_composition(path, run_id):
+            folder, item = composed
+            return powerpoint_attachment((folder / item["artifact"]).read_bytes(), name)
+        return powerpoint_download(result, name)
 
     def composition_files(batch_id, run_id, user):
         path, output, row = saved_benchmark_run(batch_id, run_id, user)
@@ -889,10 +916,17 @@ def build_router(output_root, current_user, legacy_root=lambda: None, uploads=la
             plan = read_json(tree_path) if tree_path.exists() else {}
         plan = restore_saved_slides(path, row, plan)
         slides = plan.get("slides", [])
-        scenes, _ = compose(plan, "rules", {}) if slides else ([], 0)
+        cards, composer = None, "rules"
+        if row["phase"] == "methods" and (composed := preferred_composition(path, run_id)):
+            folder, item = composed
+            if item.get("cards") and (folder / item["cards"]).is_file():
+                cards, composer = read_json(folder / item["cards"]), PREFERRED_COMPOSER
+        if cards is None:
+            scenes, _ = compose(plan, "rules", {}) if slides else ([], 0)
+            cards = lesson_cards(scenes, include_notes=True)
         return {"plan_text": plan_text, "pyramid": plan.get("pyramid"), "slides": slides,
                 "has_study_slides": bool(slides) and row["phase"] == "methods",
-                "lesson_slides": lesson_cards(scenes, include_notes=True), "visuals": plan.get("visuals", [])}
+                "lesson_slides": cards, "slide_composer": composer, "visuals": plan.get("visuals", [])}
 
     def pair_assets(user, batch_id, run_id, file, execution=None):
         path, output = user_batch(user, batch_id)
@@ -934,14 +968,25 @@ def build_router(output_root, current_user, legacy_root=lambda: None, uploads=la
             if not best:
                 raise HTTPException(400, "This benchmark has no successful slide variants.")
             row = next(iter(best.values()))[0]
-            variants = [(method, data) for method, data in best.items()]
+            composed = {method: preferred_composition(path, data[0]["run_id"]) for method, data in best.items()}
+            if all(composed.values()):
+                # Review the same model-authored slides that Home and the comparison view show.
+                composer_label = " · Teaching narrative slides"
+                variants = [(method, (folder / item["artifact"]).read_bytes())
+                            for method, (folder, item) in composed.items()]
 
-            def make_deck(variant):
-                result_row, source = variant[1]
-                plan = restore_saved_slides(path, result_row, read_json(source), original)
-                if not plan.get("slides"):
-                    raise ValueError("A saved run has no slides to export.")
-                return powerpoint_download(plan, "review.pptx").body
+                def make_deck(variant):
+                    return variant[1]
+            else:
+                composer_label = " · Rules slides"
+                variants = [(method, data) for method, data in best.items()]
+
+                def make_deck(variant):
+                    result_row, source = variant[1]
+                    plan = restore_saved_slides(path, result_row, read_json(source), original)
+                    if not plan.get("slides"):
+                        raise ValueError("A saved run has no slides to export.")
+                    return powerpoint_download(plan, "review.pptx").body
 
         if len(variants) < 2:
             raise HTTPException(400, "A slide review needs two successful variants from the same benchmark repeat or layout comparison.")
@@ -972,7 +1017,8 @@ def build_router(output_root, current_user, legacy_root=lambda: None, uploads=la
             if original is None:
                 raise HTTPException(428, "This older benchmark did not retain the original. Attach the original file once.")
         first, last = row["slides"]
-        return f'{Path(row["source_name"]).stem} · slides {first}–{last}', (first, last), original, variants, make_deck
+        title = f'{Path(row["source_name"]).stem} · slides {first}–{last}{"" if run_id else composer_label}'
+        return title, (first, last), original, variants, make_deck
 
     register_pair_reviews(router, current_user=current_user, store=pair_store,
                           assets_root=lambda: output_root() / "slide-reviews" / "previews",

@@ -14,12 +14,12 @@ from app.metrics import measure, summarize, with_latency_breakdown
 from app.pipeline.run_deck import make_slides
 from app.pipeline.slide_visuals import restore_visuals
 from app.pptx_export import render_composition
-from app.slide_composition import METHODS, compose
+from app.slide_composition import METHODS, compose, lesson_cards
 from evaluation.pricing import deepseek_flash_estimate
 from evaluation.run_all import utc_now
 
 
-COMPOSITION_REVISION = 8
+COMPOSITION_REVISION = 9
 
 
 def fixed_plan(result, snapshot=None):
@@ -75,7 +75,13 @@ def run_composition(result, target, pin=None, *, methods=tuple(METHODS), on_wait
                 temporary = target / f".{uuid4().hex}.pptx"
                 temporary.write_bytes(payload)
                 temporary.replace(target / artifact)
-                row.update(status="success", quality=quality, artifact=artifact,
+                # The browser views show these exact cards, so Compare matches the PowerPoint and Home.
+                cards = f"{method}.cards.json"
+                temporary = target / f".{uuid4().hex}.json"
+                temporary.write_text(json.dumps(lesson_cards(scenes, include_notes=True), ensure_ascii=False),
+                                     encoding="utf-8")
+                temporary.replace(target / cards)
+                row.update(status="success", quality=quality, artifact=artifact, cards=cards,
                            authored_slides=stats.get("authored_slides", 0),
                            authored_sections_cited=stats.get("authored_sections_cited", 0))
                 if "composition_review_notes" in stats:

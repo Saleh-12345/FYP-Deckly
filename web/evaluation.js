@@ -787,8 +787,8 @@ function comparisonSlidesMarkup(slides, visuals) {
     card.append(node("h3", title, "comparison-slide-title"));
     if (slide.setup || slide.question) card.append(node("p", slide.setup || slide.question, "slide-setup"));
     if (slide.worked_example) card.append(workedExampleMarkup(slide.worked_example));
-    if (slide.hypothetical) card.append(node("p", "muted", "Hypothetical scenario"));
-    if (slide.takeaway) card.append(node("p", "slide-setup", slide.takeaway));
+    if (slide.hypothetical) card.append(node("p", "Hypothetical scenario", "muted"));
+    if (slide.takeaway) card.append(node("p", slide.takeaway, "slide-setup"));
     if (slide.overview) card.append(storyMapMarkup(slide.overview, false));
     if (slide.bridge) card.append(storyMapMarkup(slide.bridge, true));
     if (slide.choices?.length) {
@@ -915,8 +915,10 @@ function initializeComparison(methods, createPairReview) {
         if (current !== revision) return;
         if (plan.has_study_slides) {
           download.href = `${apiRoot}/benchmarks/${batch.id}/plan/${run.run_id}/powerpoint`;
-          download.textContent = "Download Rules PowerPoint";
-          download.setAttribute("aria-label", `Download Rules PowerPoint for ${title.textContent}`);
+          // The server returns the Teaching narrative deck once it exists for this plan, otherwise Rules.
+          const composer = plan.slide_composer === "teaching" ? "Teaching narrative" : "Rules";
+          download.textContent = `Download ${composer} PowerPoint`;
+          download.setAttribute("aria-label", `Download ${composer} PowerPoint for ${title.textContent}`);
           download.hidden = false;
         }
         if (mode === "plan") {
@@ -1781,11 +1783,16 @@ function initializeCompositionWorkspace(state, pyramidMethods, createPairReview)
       if (version !== revision) return;
       plans = new Map(data.rows.filter(row => row.phase === "methods" && ["success", "fallback"].includes(row.status))
         .map(row => [row.run_id, row]));
-      const initial = plans.has(selectedPlan) ? selectedPlan : plans.keys().next().value;
-      for (const [id] of plans) addChoice(planPicker, id, planLabel(id), id === initial);
+      // A link from one plan compares composers on that plan. Otherwise default to the shared pipeline:
+      // every method's plan rendered by the Teaching narrative composer, ready for a blind review.
+      const onePlan = plans.has(selectedPlan);
+      const initial = onePlan ? selectedPlan : plans.keys().next().value;
+      for (const [id] of plans) addChoice(planPicker, id, planLabel(id), !onePlan || id === initial);
       const saved = await refreshHistory();
       if (version !== revision) return;
-      const defaults = initial && hasModel(plans.get(initial)) ? ["rules", "teaching"] : ["linear", "rules"];
+      const defaults = onePlan
+        ? (hasModel(plans.get(initial)) ? ["rules", "teaching"] : ["linear", "rules"])
+        : ([...plans.values()].every(hasModel) ? ["teaching"] : ["rules"]);
       for (const [id, label] of Object.entries(saved.methods_available)) {
         addChoice(methods, id, label, defaults.includes(id));
       }

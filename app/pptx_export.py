@@ -283,14 +283,15 @@ def _story_map(slide, graph, top, dark, *, parent):
     ink = WHITE if dark else INK
     current_ink = INK if dark else WHITE
 
-    parent_box = (3.366, top + .02, 6.60, .42) if parent else None
-    current_box = (2.866, top + (.68 if parent else .02), 7.60, .56)
+    # Sized to stay legible when the slide is projected or recorded, not only on a laptop screen.
+    parent_box = (2.866, top + .02, 7.60, .52) if parent else None
+    current_box = (2.366, top + (.82 if parent else .02), 8.60, .64)
     claim = graph.get("claim", "")
-    if not fits_text(claim, current_box[2] - .28, .48, 11, bold=True):
+    if not fits_text(claim, current_box[2] - .28, .56, 13, bold=True):
         return None
-    if parent_box and not fits_text(graph.get("parent", ""), parent_box[2] - .28, .34, 9):
+    if parent_box and not fits_text(graph.get("parent", ""), parent_box[2] - .28, .44, 11):
         return None
-    if parent_box and not fits_text(graph.get("link", "").upper(), 2.0, .24, 9, bold=True):
+    if parent_box and not fits_text(graph.get("link", "").upper(), 2.0, .28, 10, bold=True):
         return None
     if parts:
         n = len(parts)
@@ -298,13 +299,13 @@ def _story_map(slide, graph, top, dark, *, parent):
         if n == 1:
             parts_w, x0 = 5.0, center - 2.5
         elif n == 2:
-            parts_w, x0 = 4.10, center - 4.225
+            parts_w, x0 = 5.0, center - 5.125
         else:
             parts_w, x0 = (11.55 - 2 * gap) / 3, .85
-        parts_y = top + (1.46 if parent else .80)
-        if any(not fits_text(part, parts_w - .24, .54, 11) for part in parts):
+        parts_y = top + (1.62 if parent else .82)
+        if any(not fits_text(part, parts_w - .24, .70, 11) for part in parts):
             return None
-    elif not fits_text(consequence, 7.32, .44, 11):
+    elif not fits_text(consequence, 8.32, .52, 11):
         return None
 
     def line(x1, y1, x2, y2):
@@ -329,11 +330,11 @@ def _story_map(slide, graph, top, dark, *, parent):
         label.text_frame.vertical_anchor = MSO_ANCHOR.MIDDLE
 
     if parent_box:
-        node(parent_box, paper, border, graph["parent"], 11, 9, ink, inset=.14, name="Claim map parent")
-        down_arrow(top + .47)
-        fitted_text(slide, graph["link"].upper(), (center - 2.25, top + .42, 2.0, .24), 10, minimum=8,
+        node(parent_box, paper, border, graph["parent"], 14, 11, ink, inset=.14, name="Claim map parent")
+        down_arrow(top + .59)
+        fitted_text(slide, graph["link"].upper(), (center - 2.25, top + .54, 2.0, .28), 12, minimum=10,
                     color=accent, bold=True, align=PP_ALIGN.RIGHT)
-    node(current_box, accent, None, claim, 13, 11, current_ink, bold=True, inset=.14, name="Claim map claim")
+    node(current_box, accent, None, claim, 17, 13, current_ink, bold=True, inset=.14, name="Claim map claim")
     current_bottom = current_box[1] + current_box[3]
     if parts:
         rail = current_bottom + .14
@@ -342,15 +343,15 @@ def _story_map(slide, graph, top, dark, *, parent):
         line(centers[0], rail, centers[-1], rail)
         for index, (part_center, part) in enumerate(zip(centers, parts)):
             line(part_center, rail, part_center, parts_y)
-            box = (x0 + index * (parts_w + gap), parts_y, parts_w, .62)
-            node(box, paper, border, part, 11, 9, ink, inset=.12, name="Claim map part")
-        bottom = parts_y + .62
+            box = (x0 + index * (parts_w + gap), parts_y, parts_w, .78)
+            node(box, paper, border, part, 14, 11, ink, inset=.12, name="Claim map part")
+        bottom = parts_y + .78
     else:
         consequence_y = current_bottom + .24
         down_arrow(current_bottom + .05)
-        node((2.866, consequence_y, 7.60, .52), paper, border, consequence, 11, 9, ink,
+        node((2.366, consequence_y, 8.60, .60), paper, border, consequence, 14, 11, ink,
              inset=.14, name="Claim map consequence")
-        bottom = consequence_y + .52
+        bottom = consequence_y + .60
     return bottom + .26
 
 
@@ -431,13 +432,14 @@ def _authored_body(slide, scene):
         return boxes
 
     def layout(width, height, horizontal, *, center, with_images):
-        target = 26 if dark else 23
+        # Start large so two short points fill a projected slide; the loop shrinks only when needed.
+        target = 28 if dark else 26
         if graph_top is not None:
-            target = min(target, 21)
-        if horizontal:
             target = min(target, 22)
+        if horizontal:
+            target = min(target, 26)
         if with_images:
-            target = min(target, 18)
+            target = min(target, 20)
         floor = min(target, 15 if with_images or graph_top is not None else 16)
         for size in range(target, floor - 1, -1):
             boxes = try_layout(width, height, horizontal, size, center)

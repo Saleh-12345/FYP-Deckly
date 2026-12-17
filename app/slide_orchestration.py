@@ -18,6 +18,11 @@ BODY_WORDS = 64
 TITLE_WORDS = 14
 PILLAR_WORDS = 8
 NUMBER = re.compile(r"(?<!\w)[−-]?\d+(?:[.,]\d+)*(?:%)?")
+PART_WORDS, PART_CHARS = 11, 72
+CLAUSE_BREAK = re.compile(r"\s+(?:because|so that|so|which|while|whereas|but|by|through)\s+|\s*[,;:—–]\s+|\s+-\s+")
+CONTENT_WORD = re.compile(r"[^\W\d_]{3,}", re.UNICODE)
+COMMON_WORDS = {"the", "and", "for", "with", "your", "you", "are", "this", "that", "from", "into", "will", "its",
+                "their", "what", "how", "why", "who", "can", "all", "has", "have", "not", "but", "our", "out"}
 
 
 @dataclass
@@ -79,7 +84,7 @@ def _story_graph(value, *, title="", bridge=False):
     claim = label(_first_field(value, "claim", "title", "text"), 14, 95) or _short_label(title, 14, 95)
     parts = []
     for item in _list(_first_field(value, "parts", "children", "supports", "points", "then")):
-        part = label(item, 8, 60)
+        part = label(item, PART_WORDS, PART_CHARS)
         if part and part.casefold() not in {existing.casefold() for existing in parts}:
             parts.append(part)
     parts = parts[:3]
@@ -185,8 +190,18 @@ def _words(text):
 
 def _short_label(text, limit, max_chars=110):
     line = " ".join(_words(text))
-    if len(_words(line)) <= limit and len(line) <= max_chars:
+    def fits(value):
+        return len(_words(value)) <= limit and len(value) <= max_chars
+    if fits(line):
         return line
+    # A complete leading clause reads better on a slide than a phrase cut off with an ellipsis.
+    clause = ""
+    for match in CLAUSE_BREAK.finditer(line):
+        head = line[:match.start()].rstrip(" .,;:")
+        if len(_words(head)) >= 3 and fits(head):
+            clause = head
+    if clause:
+        return clause
     head = " ".join(_words(line)[:limit])
     if len(head) > max_chars:
         head = head[:max_chars + 1].rsplit(" ", 1)[0] or head[:max_chars]
@@ -248,7 +263,7 @@ def _deck_spine(value, sources):
             parts = []
             for raw_part in _list(_first_field(item, "parts", "children", "supports", "points")):
                 raw_part = _first_field(raw_part, "claim", "text", "title") if isinstance(raw_part, dict) else raw_part
-                part = _short_label(raw_part, 8, 60) if isinstance(raw_part, str) and raw_part.strip() else ""
+                part = _short_label(raw_part, PART_WORDS, PART_CHARS) if isinstance(raw_part, str) and raw_part.strip() else ""
                 if part and part.casefold() not in {existing.casefold() for existing in parts}:
                     parts.append(part)
             returns = _first_field(item, "return", "returns", "consequence", default="")
@@ -360,6 +375,55 @@ def _chapters(sections, method):
         start = end
 
 
+def _content_words(text):
+    return {word for word in CONTENT_WORD.findall(text.casefold()) if word not in COMMON_WORDS}
+
+
+def _teaching_diagrams(section):
+    """Source visuals that carry the section's own content, such as a labelled cycle or framework.
+
+    Photos, logos and book covers have no readable labels or labels unrelated to the slide text,
+    so they stay in the original deck rather than decorating the lesson.
+    """
+    images = section["images"]
+    ocr = {" ".join(image.get("ocr_text", "").casefold().split()) for image in images}
+    text = " ".join(value for uid, value in section["source"].items()
+                    if uid not in {image["id"] for image in images}
+                    and " ".join(value.casefold().split()) not in ocr and not value.startswith("["))
+    words = _content_words(text)
+    # A slide whose only text is its title is carried by its picture.
+    title_only = 0 < len(_words(text)) <= 6
+    diagrams = []
+    for image in images:
+        labels = _content_words(image.get("ocr_text", ""))
+        if len(labels) >= 3 and (len(labels & words) >= 2 or title_only):
+            diagrams.append(image)
+    return diagrams
+
+
+def _opening_scene(root):
+    """Open on the lesson's governing question and its think-first prompt, before any answer."""
+    question = " ".join(str(root.get("question") or "").split())
+    if not question.endswith("?"):
+        return None
+    return {"layout": "opening", "role": "opening", "title": question,
+            "setup": " ".join(str(root.get("setup") or "").split()), "notes": {}, "images": []}
+
+
+def _closing_scene(spine, scenes):
+    """Close the pyramid: restate the answer above the pillars that were taught."""
+    if not spine or len(spine["pillars"]) < 2 or (scenes and scenes[-1]["role"] in {"recap", "argument"}):
+        return None
+    return {"layout": "authored", "role": "argument", "title": _short_label(spine["answer"], TITLE_WORDS),
+            "authored_blocks": [{"label": "", "text": _short_label(claim, PART_WORDS, PART_CHARS)}
+                                for claim in spine["pillars"]],
+            "hypothetical": False, "spatial": "", "pillar": "", "bridge": {}, "overview": {},
+            "notes": {}, "images": [], "section_refs": list(spine["sources"]),
+            "presenter_notes": "Return to the opening question.\nAnswer: " + spine["answer"]
+                               + "\n" + "\n".join(f"- {claim}" for claim in spine["pillars"]),
+            "review_notes": [], "evidence_refs": []}
+
+
 def orchestrate(result, sections, method, stats):
     """Let the model write the narrative, using local code for validation and fit only."""
     usable = [section for section in sections if section["source"] or section["images"]]
@@ -378,6 +442,7 @@ def orchestrate(result, sections, method, stats):
     review_notes = []
     bridged_pillars = set()
     overview_placed = False
+    used_images = set()
     technical_error = None
     for index, chapter in enumerate(chapter_groups, 1):
         sources = {section["id"]: section for section in chapter}
@@ -481,13 +546,23 @@ def orchestrate(result, sections, method, stats):
                                     for code, message in slide.review)
                 if pillar:
                     presenter_notes.insert(0, f"Supports: {pillar}")
+                images = [visuals[uid] for uid in slide.images if uid not in used_images]
+                if (not images and not bridge and not overview
+                        and slide.kind in {"explain", "example", "compare", "process", "reveal"}):
+                    # Authors often skip visuals. Restore a labelled source diagram the slide already cites.
+                    diagram = next((image for section in evidence for image in _teaching_diagrams(section)
+                                    if image["id"] not in used_images), None)
+                    if diagram:
+                        images = [diagram]
+                        presenter_notes.append(f"Source diagram {diagram['id']} restored from the original deck.")
+                used_images.update(image["id"] for image in images)
                 scenes.append({
                     "layout": "authored", "role": slide.kind, "title": headline,
                     "authored_blocks": blocks, "hypothetical": slide.hypothetical,
                     "spatial": slide.spatial or {"compare": "contrast", "process": "flow"}.get(slide.kind, ""),
                     "pillar": pillar or slide.pillar,
                     "bridge": bridge, "overview": overview,
-                    "notes": notes, "images": [visuals[uid] for uid in slide.images],
+                    "notes": notes, "images": images,
                     "section_refs": slide.sources, "presenter_notes": "\n\n".join(presenter_notes),
                     "review_notes": [message for _, message in slide.review],
                     "evidence_refs": list(dict.fromkeys(uid for section in evidence for uid in section["source"])),
@@ -505,7 +580,14 @@ def orchestrate(result, sections, method, stats):
                if uid not in source_ids}
     if unshown:
         scenes[-1]["notes"].update(unshown)
+    if closing := _closing_scene(spine, scenes):
+        scenes.append(closing)
+    if opening := _opening_scene(root):
+        scenes.insert(0, opening)
+        for note in review_notes:
+            if "slide" in note:
+                note["slide"] += 1
     stats["composition_candidate_sections"] = len(candidates)
     stats["authored_sections_cited"] = len(cited_sections)
-    stats["authored_slides"] = len(scenes)
+    stats["authored_slides"] = sum(scene["layout"] == "authored" for scene in scenes)
     return scenes, 0

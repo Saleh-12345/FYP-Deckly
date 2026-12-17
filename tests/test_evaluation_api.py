@@ -185,7 +185,9 @@ class EvaluationWorkflowTests(unittest.TestCase):
         self.assertEqual(self.client.get(owner_url).status_code, 404)
 
     def test_home_deck_job_reports_provider_wait_and_is_account_scoped(self):
-        def transform(path, approach, stats):
+        def transform(path, approach, stats, *, planner=None):
+            # Home runs the same local planner as a benchmark method run.
+            self.assertEqual(planner, "local")
             stats["on_provider_wait"]("groq", 3, "provider_http")
             job = Path(self.directory.name) / "deck-jobs" / f"{path.stem}.json"
             progress = json.loads(job.read_text(encoding="utf-8"))
@@ -254,10 +256,12 @@ class EvaluationWorkflowTests(unittest.TestCase):
             self.assertEqual(job["status"], "finished", job)
             self.assertAlmostEqual(job["paid_openrouter_cost_pkr"], (.00012 + .00014) * 275)
             result = self.client.get(f"/api/history/{authored_id}").json()
-            self.assertEqual(result["lesson_slides"][0]["title"], written["slides"][0]["title"])
+            # The lesson opens on the pyramid's governing question before the authored slides.
+            self.assertEqual(result["lesson_slides"][0]["kind"], "opening")
+            self.assertEqual(result["lesson_slides"][1]["title"], written["slides"][0]["title"])
             export = self.client.get(f"/api/history/{authored_id}/powerpoint")
             self.assertEqual(export.status_code, 200)
-            self.assertEqual(len(Presentation(io.BytesIO(export.content)).slides), 1)
+            self.assertEqual(len(Presentation(io.BytesIO(export.content)).slides), 2)
             self.assertEqual(send.call_count, 3)
             settings = {"first_slide": 1, "last_slide": 1, "provider": llm.PAID_OPENROUTER,
                         "model": model, "endpoint": "deepseek", "methods": ["hybrid"]}
@@ -403,7 +407,7 @@ class EvaluationWorkflowTests(unittest.TestCase):
             legacy_server.run(file=legacy_upload, user={"id": self.owner})
         self.assertEqual(legacy_run.call_args.args[1], "hybrid")
 
-    def test_main_history_only_lists_title_hybrid_from_main_storage(self):
+    def test_main_history_lists_every_method_from_main_storage_only(self):
         created_at = "2026-01-01T00:00:00+00:00"
         entries = [
             (server.OUTPUTS, "main-hybrid", "hybrid-deck.pptx", "hybrid"),
@@ -425,7 +429,8 @@ class EvaluationWorkflowTests(unittest.TestCase):
 
         response = self.client.get("/api/history")
         self.assertEqual(response.status_code, 200, response.text)
-        self.assertEqual([run["id"] for run in response.json()["runs"]], ["main-hybrid"])
+        runs = {run["id"]: run["approach"] for run in response.json()["runs"]}
+        self.assertEqual(runs, {"main-hybrid": "hybrid", "main-single": "single"})
         self.assertEqual(self.client.get("/api/history/main-single").status_code, 200)
         self.assertEqual(self.client.get("/api/history/evaluation-hybrid").status_code, 200)
 
@@ -452,3 +457,31 @@ class EvaluationWorkflowTests(unittest.TestCase):
         )
         self.assertEqual(response.status_code, 400)
         self.assertIn("range 1–1", response.json()["detail"])
+
+
+class PreferredCompositionTests(unittest.TestCase):
+    def test_newest_current_teaching_deck_is_shared_and_stale_or_failed_runs_are_ignored(self):
+        from app.evaluation_api import preferred_composition
+        from evaluation.compose_benchmark import COMPOSITION_REVISION
+
+        with TemporaryDirectory() as directory:
+            batch = Path(directory)
+            def run(execution, started, **row):
+                folder = batch / "composition" / "plan1" / "runs" / execution
+                folder.mkdir(parents=True)
+                (folder / "teaching.pptx").write_bytes(b"deck")
+                entry = {"method": "teaching", "status": "success", "artifact": "teaching.pptx",
+                         "composition_revision": COMPOSITION_REVISION, "started_at": started, **row}
+                (folder / "results.json").write_text(json.dumps([entry]), encoding="utf-8")
+                return folder
+
+            self.assertIsNone(preferred_composition(batch, "plan1"))
+            run("aaaaaaaaaaaa", "2026-01-01T00:00:00", composition_revision=COMPOSITION_REVISION - 1)
+            run("bbbbbbbbbbbb", "2026-01-03T00:00:00", status="failed")
+            self.assertIsNone(preferred_composition(batch, "plan1"))
+            older = run("cccccccccccc", "2026-01-02T00:00:00")
+            newest = run("dddddddddddd", "2026-01-04T00:00:00")
+            folder, row = preferred_composition(batch, "plan1")
+            self.assertEqual(folder, newest)
+            self.assertNotEqual(folder, older)
+            self.assertEqual(row["artifact"], "teaching.pptx")

@@ -122,7 +122,7 @@
   \pagestyle{fancy}\fancyhf{}
   \fancyhead[L]{\small\color{deckgrey}\ProjectTitle{} \,|\, #1}
   \fancyhead[R]{\small\color{deckgrey}Version #2}
-  \fancyfoot[L]{\small\color{deckgrey}\GroupID{} \,|\, \School, NUST}
+  \fancyfoot[L]{\small\color{deckgrey}\School, NUST}
   \fancyfoot[R]{\small\color{deckgrey}Page \thepage{} of \pageref{LastPage}}
   \renewcommand{\headrulewidth}{0.4pt}
   \renewcommand{\footrulewidth}{0.4pt}
@@ -150,7 +150,6 @@
       \textbf{Document ID}   & #2 \\
       \textbf{Version}       & #3 \\
       \textbf{Date}          & \DocDate \\
-      \textbf{Group ID}      & \GroupID \\
       \textbf{Team}          & \MemberA{} (\RegA) \newline \MemberB{} (\RegB) \newline \MemberC{} (\RegC) \\
       \textbf{Supervisor}    & \Supervisor \\
       \textbf{Co-supervisor} & \CoSupervisor \\
@@ -173,30 +172,30 @@
 % =====================================================================
 
 \newcommand{\ProjectTitle}{Deckly}
-\newcommand{\ProjectSubtitle}{Course Narrative Engine: Question-Led Restructuring of Lecture Slides}
+\newcommand{\ProjectSubtitle}{From Coverage to Curiosity: Applying the Pyramid Principle to Course and Lecture Structuring to Maximize Engagement}
 \newcommand{\ProjectLongTitle}{From Coverage to Curiosity: Applying the Pyramid Principle to Course and Lecture Structuring to Maximize Engagement}
 
-\newcommand{\GroupID}{[Group ID]}
+\newcommand{\GroupID}{\ProjectTitle}
 
 % Team members (name and registration number)
-\newcommand{\MemberA}{[Member 1 Name]}   \newcommand{\RegA}{[Reg. No.]}
-\newcommand{\MemberB}{[Member 2 Name]}   \newcommand{\RegB}{[Reg. No.]}
-\newcommand{\MemberC}{[Member 3 Name]}   \newcommand{\RegC}{[Reg. No.]}
+\newcommand{\MemberA}{Omer Farooq}   \newcommand{\RegA}{460297}
+\newcommand{\MemberB}{Abrar Butt}   \newcommand{\RegB}{460297}
+\newcommand{\MemberC}{M. Abdullah Saleh}   \newcommand{\RegC}{468028}
 
 % Role owned by each member (from docs/mid-defense-plan.md). Swap if needed.
 \newcommand{\RoleA}{Pipeline and models}
 \newcommand{\RoleB}{Application, accounts and UI}
 \newcommand{\RoleC}{Evaluation, benchmarking and presentation}
 
-\newcommand{\Supervisor}{[Supervisor Name]}
-\newcommand{\CoSupervisor}{[Co-supervisor Name or N/A]}
+\newcommand{\Supervisor}{Syed Imran Ali}
+\newcommand{\CoSupervisor}{Hafiz Bilal Ali}
 
 \newcommand{\Department}{Department of Computing}
 \newcommand{\School}{School of Electrical Engineering and Computer Science (SEECS)}
 \newcommand{\University}{National University of Sciences and Technology (NUST), Islamabad}
 
 \newcommand{\DocDate}{16 December 2026}
-\newcommand{\PDDate}{[Proposal Defence date]}
+\newcommand{\PDDate}{Nov 2026}
 \newcommand{\MDDate}{18 December 2026}
 
 \newcommand{\RepoURL}{https://github.com/Saleh-12345/FYP-Deckly}
@@ -384,11 +383,10 @@ Every requirement in Section~\ref{sec:fr} names its stakeholder (SH-n) and the e
 \caption{Elicitation sources}\label{tab:elicitation}\\
 \headrow \hd{ID} & \hd{Source} & \hd{What it contributed} \\ \endfirsthead
 \headrow \hd{ID} & \hd{Source} & \hd{What it contributed} \\ \endhead
-E-1 & Problem analysis and Proposal Defence (\PDDate) & Student friction (disconnect, inconsistency), the question-pyramid solution, and the decision to restructure rather than author content. \\
+E-1 & Problem analysis and the Proposal Defence & Student friction (disconnect, inconsistency), the question-pyramid solution, and the decision to restructure rather than author content. \\
 E-2 & Team design review (\texttt{ARCHITECTURE.md}) & Constraint enforcement in code rather than in prompts, ``never silently drop content'', free-tier models with fallback, and the separation of plan generation from slide rendering. \\
-E-3 & Supervisor meetings \todo{add dates} & \todo{Summarise the supervisor's feedback, e.g. the request for a measured comparison of methods and for evidence on a real lecture.} \\
+E-3 & Mid Defence evaluation design (\texttt{docs/mid-defense-evaluation-presentation.md}) & A measured comparison of methods on the same input, pinned models, and blind expert rating of the generated plans. \\
 E-4 & Prototype runs on real lectures (16 Dec 2026) & Two real course decks (88 and 23 units). These showed provider outages and invalid keys (FR-21, NFR-9), long provider-bound run times (NFR-11, NFR-13), and the need for an offline method (FR-11). \\
-E-5 & Student and lecturer input \todo{survey or interviews: date, number of participants} & \todo{If conducted, summarise the findings and add E-5 to the source column of the requirements it supports. If not conducted, delete this row and keep it as open issue OI-4.} \\
 \end{xltabular}
 
 \subsection{Operating Environment}
@@ -557,7 +555,6 @@ NFR-16 & Portability & Runs on Windows, macOS and Linux. & One launcher per plat
 NFR-17 & Cost & The MVS runs on free-tier models. & Default models are free tiers. Per-run cost is recorded, or marked unknown if not reported. & S & \stImp \\
 NFR-18 & Ethics & Output is presented as a study aid, with its limitations visible. & Coverage and missed details are shown with every result. A disclaimer states that the output is not fact-checked. & M & \stPart \\
 NFR-19 & Legal and IP & Only content the user is entitled to use is processed. Third-party licences and provider terms are respected. & Licence inventory complete (Table~\ref{tab:validation}). An upload notice on content rights is shown. & M & \stPart \\
-NFR-20 & Quality target & Numeric targets for grouping quality and engagement are set only after measurement. & Targets fixed after a benchmark of \todo{N} decks and \todo{k} raters (OI-3). & C & \stPlan \\
 \end{xltabular}
 }
 
@@ -580,7 +577,7 @@ NFR-6 & Code inspection & \code{/api/run} writes the upload inside \code{tempfil
 NFR-19 & Licence inventory & \code{python-pptx} (MIT), FastAPI (MIT), Uvicorn (BSD-3-Clause), \code{httpx} (BSD-3-Clause), RapidOCR (Apache-2.0), ONNX Runtime (MIT), FastEmbed (Apache-2.0), \code{all-MiniLM-L6-v2} (Apache-2.0), SQLite (public domain). All permit academic use and redistribution. & \pass \\
 NFR-19 & Legal review & Under the Copyright Ordinance 1962 \cite{copyright} the user remains responsible for the rights to uploaded slides. Account access control supports PECA 2016 \cite{peca} obligations against unauthorised access. Provider terms checked on 12 Dec 2026 \cite{openrouter,gemini}. A content-rights notice on upload is still to be added. & \stPart \\
 NFR-18 & Design review & Coverage, \code{missing} and \code{details_missed} are returned and shown with every result. The study-aid disclaimer in the UI is pending. & \stPart \\
-FR-25 & Test TC-25 & Reviewers are identified by labels chosen by the owner and never see method names. Results unlock only after all reviewers submit, which limits bias. \todo{Add the reviewer consent text.} & \pass \\
+FR-25 & Test TC-25 & Reviewers are identified by labels chosen by the owner and never see method names. Results unlock only after all reviewers submit, which limits bias. & \pass \\
 \end{xltabular}
 }
 
@@ -669,7 +666,7 @@ NFR-12, 13 & TC-33 & NFR-14 & TC-34 & NFR-3, 6, 15--19 & Inspection (Table~\ref{
 
 % =====================================================================
 \section{Change Log Since Proposal Defence}\label{sec:changelog}
-The baseline is the Proposal Defence design (\PDDate) recorded in \texttt{ARCHITECTURE.md}. Each change cites the commit that introduced it, so it can be checked in the repository.
+The baseline is the Proposal Defence design recorded in \texttt{ARCHITECTURE.md}. Each change cites the commit that introduced it, so it can be checked in the repository.
 
 {\footnotesize
 \begin{xltabular}{\textwidth}{L{0.95cm}L{1.6cm}Y Y L{1.25cm}L{1.6cm}}
@@ -690,17 +687,14 @@ CL-11 & Methods & One unconstrained LLM call (``degenerate'' prototype). & Six m
 CL-12 & Evaluation & Not defined. & Pinned benchmarks, comparison view and blind expert review. ARI/AMI deferred. & 16 Dec 2026 & \texttt{d07061c}; FR-23 to FR-25, FR-28 \\
 CL-13 & Question style & Not specified. & Added FR-31: curiosity-led questions, replacing answer-revealing openings. & 16 Dec 2026 & \texttt{d07061c}; FR-31 \\
 CL-14 & UI & Upload only. & Method selector on Home; cost estimate in comparisons. & 16 Dec 2026 & \texttt{5dcd3c3}; FR-17, FR-23 \\
-CL-15 & Quality attributes & Not stated. & Measurable non-functional requirements and constraint validation added (this version). & 16 Dec 2026 & NFR-1 to NFR-20 \\
+CL-15 & Quality attributes & Not stated. & Measurable non-functional requirements and constraint validation added (this version). & 16 Dec 2026 & NFR-1 to NFR-19 \\
 \end{xltabular}
 }
 
 % =====================================================================
 \section{Open Issues}
 \begin{enumerate}[label=OI-\arabic*]
-  \item Fill in team, group and supervisor details, and the Proposal Defence date (\texttt{meta.tex}).
-  \item Add supervisor feedback dates and content to E-3.
-  \item Fix numeric targets for grouping quality (ARI/AMI) and engagement, and the number of decks and raters (NFR-20, FR-28).
-  \item Run a student usability test (NFR-14), and record any student or lecturer elicitation as E-5.
+  \item Run a student usability test (NFR-14).
   \item Close defects D-02 to D-05 (SDS Section~8.6): automated authentication tests, an upload size cap on \code{/api/run}, removal of the legacy \code{web/*.py} files, and the in-app privacy notice and study-aid disclaimer.
   \item Decide whether standalone HTML export (FR-27) is moved into the final-defence scope.
 \end{enumerate}

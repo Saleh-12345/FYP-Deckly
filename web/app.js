@@ -75,7 +75,10 @@ function store(key, value) {
   } catch { /* storage blocked: the app still works, it just forgets */ }
   return null;
 }
-const getMethod = () => store("cne:method") || "hybrid";
+/* Retrieval Hybrid is the method shared by Home, benchmarks and blind reviews. The key is versioned so an
+   older saved Title Hybrid choice does not silently override the shared default. */
+const METHOD_KEY = "cne:method:v2";
+const getMethod = () => store(METHOD_KEY) || "retrieval";
 const demo = new URLSearchParams(location.search).has("demo");
 
 function saveResult(data, savedId) {
@@ -209,11 +212,11 @@ function initHome() {
   initHistoryPicker();
   const method = getMethod();
   const showMethod = value => { $("generation-summary").textContent = "Generation method · " + METHODS[value]; };
-  showMethod(METHODS[method] ? method : "hybrid");
+  showMethod(METHODS[method] ? method : "retrieval");
   document.querySelectorAll('#home-methods input[name="approach"]').forEach((radio) => {
     radio.checked = radio.value === method;
     radio.addEventListener("change", () => {
-      store("cne:method", radio.value);
+      store(METHOD_KEY, radio.value);
       showMethod(radio.value);
       syncPaid();
     });

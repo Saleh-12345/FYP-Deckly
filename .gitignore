@@ -13,3 +13,6 @@ samples/
 # New local uploads and benchmarks
 /data/uploads/
 /data/evaluation/
+
+# Demo video build output
+/demo/output/

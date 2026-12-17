@@ -162,7 +162,7 @@ def history(user=Depends(current_user)):
             except (OSError, ValueError):
                 result = {}
             approach = (result.get("meta") or {}).get("approach") or result.get("approach")
-            if approach != "hybrid":
+            if not result.get("slides"):
                 continue
             run["approach"] = approach
             runs.append(run)
@@ -178,8 +178,6 @@ def history(user=Depends(current_user)):
             if not result.get("slides"):
                 continue
             approach = (result.get("meta") or {}).get("approach") or result.get("approach")
-            if approach != "hybrid":
-                continue
             run_id = result.get("run_id") or path.stem
             indexed.add(run_id)
             runs.append({
@@ -271,10 +269,10 @@ def transform_upload(run_id, path, source_name, source_hash, approach, on_wait=N
     outcome = {"source_name": source_name, "approach": approach,
                "started_at": datetime.now(timezone.utc).isoformat(), "status": "failed"}
     try:
-        if composer == "rules":
-            result = run_deck(path, approach, stats)
-        else:
-            result = run_deck(path, approach, stats, planner="local")
+        # Same pipeline as a benchmark method run: the local planner writes the plan text and the
+        # chosen composer turns the question pyramid into slides.
+        result = run_deck(path, approach, stats, planner="local")
+        if composer != "rules":
             if on_composing:
                 on_composing()
             result["authored_scenes"], _ = compose(result, composer, stats)
@@ -335,7 +333,8 @@ def queue_deck(background: BackgroundTasks, file: UploadFile = File(...), approa
         model = llm.provider_model(provider)
         if model != llm.PAID_MODEL_ID:
             raise HTTPException(400, f"Paid DeepSeek runs are fixed to {llm.PAID_MODEL_ID}.")
-        pin = llm.PinnedModel(provider, model, "deepseek", retry_wait_limit=llm.rate_limit_wait_budget(),
+        pin = llm.PinnedModel(provider, model, "deepseek", max_output_tokens=llm.PAID_DEFAULT_OUTPUT_TOKENS,
+                              retry_wait_limit=llm.rate_limit_wait_budget(),
                               paid_approved=approve_paid_run(approval),
                               billing_directory=EVALUATION_OUTPUTS / str(user["id"]))
     elif provider:

@@ -258,6 +258,12 @@ def visual(uid, size):
 
 
 class SlideCompositionTests(unittest.TestCase):
+    def compose_body(self, result, method, stats=None):
+        """Compose an authored lesson and return the slides between its opening and closing bookends."""
+        scenes, _ = compose(result, method, {} if stats is None else stats)
+        self.assertEqual(scenes[0]["layout"], "opening")
+        return scenes[1:-1] if scenes[-1]["role"] == "argument" else scenes[1:]
+
     def fixture(self):
         units = [
             {"id": "S1.1", "text": "Interest increases the amount owed.\nA budget tracks monthly income and expenses."},
@@ -306,7 +312,7 @@ class SlideCompositionTests(unittest.TestCase):
             return authored
         stats = {}
         with patch("app.slide_orchestration.llm.ask_json", side_effect=respond) as send:
-            scenes, _ = compose(result, "hybrid", stats)
+            scenes = self.compose_body(result, "hybrid", stats)
         send.assert_called_once()
         self.assertFalse(scenes[0]["section_refs"])
         self.assertIn("numbers", {item["code"] for item in stats["composition_review_notes"]})
@@ -329,7 +335,7 @@ class SlideCompositionTests(unittest.TestCase):
             return story
 
         with patch("app.slide_orchestration.llm.ask_json", side_effect=send):
-            scenes, _ = compose(result, "hybrid", {})
+            scenes = self.compose_body(result, "hybrid")
         self.assertEqual(len(scenes), 1)
         self.assertEqual(len(scenes[0]["authored_blocks"]), 2)
         self.assertIn(text, scenes[0]["presenter_notes"])
@@ -349,7 +355,7 @@ class SlideCompositionTests(unittest.TestCase):
         story = {"deck": [{"role": "explanation", "headline": "Ownership", "source": "s1.1",
                            "body": [sentence]}]}
         with patch("app.slide_orchestration.llm.ask_json", return_value=story):
-            scenes, _ = compose(result, "hybrid", {})
+            scenes = self.compose_body(result, "hybrid")
         self.assertEqual(scenes[0]["authored_blocks"][0]["text"], sentence)
         payload, quality = render_composition(result, scenes)
         slide = Presentation(BytesIO(payload)).slides[0]
@@ -466,7 +472,7 @@ class SlideCompositionTests(unittest.TestCase):
         ]}
         for method in ("single", "hybrid", "teaching"):
             with self.subTest(method=method), patch("app.slide_orchestration.llm.ask_json", return_value=story) as author:
-                scenes, _ = compose(result, method, {})
+                scenes = self.compose_body(result, method)
                 self.assertIn("How can we track cash?", author.call_args.args[0])
                 self.assertEqual([scene["role"] for scene in scenes], ["challenge", "reveal", "compare"])
                 self.assertIn("Lesson pyramid", scenes[0]["presenter_notes"])
@@ -488,7 +494,7 @@ class SlideCompositionTests(unittest.TestCase):
         story["slides"][0]["hypothetical"] = False
         stats = {}
         with patch("app.slide_orchestration.llm.ask_json", return_value=story):
-            scenes, _ = compose(result, "teaching", stats)
+            scenes = self.compose_body(result, "teaching", stats)
         self.assertEqual(len(scenes), 3)
         self.assertTrue(any(note["code"] == "teaching" and note["slide"] == 2
                             for note in stats["composition_review_notes"]))
@@ -518,7 +524,7 @@ class SlideCompositionTests(unittest.TestCase):
                          "text": "Ownership states the type of business and equity positions for owners, employees and financiers."}]},
         ]}
         with patch("app.slide_orchestration.llm.ask_json", return_value=story):
-            scenes, _ = compose(result, "teaching", {})
+            scenes = self.compose_body(result, "teaching")
         self.assertEqual(scenes[0]["overview"]["parts"],
                          ["Separate sales from receipts", "Track interest separately"])
         self.assertEqual(scenes[1]["bridge"]["parent"], "Cash changes when money moves")
@@ -545,7 +551,7 @@ class SlideCompositionTests(unittest.TestCase):
         # If the author omitted the bridge, the stored spine attaches it to the first branch slide.
         story["slides"][1].pop("bridge")
         with patch("app.slide_orchestration.llm.ask_json", return_value=story):
-            fallback, _ = compose(result, "teaching", {})
+            fallback = self.compose_body(result, "teaching")
         self.assertEqual(fallback[1]["bridge"]["parent"], "Cash changes when money moves")
         self.assertEqual(fallback[1]["bridge"]["parts"],
                          ["Find the payment date", "Exclude unpaid invoices"])
@@ -581,7 +587,7 @@ class SlideCompositionTests(unittest.TestCase):
              "blocks": [{"text": "Accrued interest raises the debt on the balance sheet."}]},
         ]}
         with patch("app.slide_orchestration.llm.ask_json", return_value=story):
-            scenes, _ = compose(result, "teaching", {})
+            scenes = self.compose_body(result, "teaching")
         self.assertEqual([bool(scene["overview"]) for scene in scenes], [True, False, False, False, False, False])
         self.assertEqual([bool(scene["bridge"]) for scene in scenes], [False, False, True, False, True, False])
         self.assertNotIn("Claim map:", scenes[3]["presenter_notes"])
@@ -594,3 +600,56 @@ class SlideCompositionTests(unittest.TestCase):
         first = " ".join(shape.text for shape in list(Presentation(BytesIO(payload)).slides)[0].shapes
                          if shape.has_text_frame)
         self.assertIn(answer, first)
+
+    def test_authored_lesson_opens_on_the_question_restores_diagrams_and_closes_on_the_answer(self):
+        units = [
+            {"id": "S1.1", "title": "Business Life Cycle", "text": "Business Life Cycle"},
+            {"id": "S1.2", "title": "Business Life Cycle", "text": "[Text recognized in image]\nSeed\nStart-Up\nGrowth\nMature\nExit"},
+            {"id": "S2.1", "title": "Executive Summary", "text": "The executive summary is read first and written last."},
+            {"id": "S2.2", "title": "Executive Summary", "text": "[Image or diagram on slide 2; visual preserved.]"},
+        ]
+        cycle = {**visual("S1.2", (400, 300)), "slide": 1, "ocr_text": "Seed\nStart-Up\nGrowth\nMature\nExit"}
+        portrait = {**visual("S2.2", (300, 400)), "slide": 2, "ocr_text": ""}
+        tree = {"question": "Why can a great product still fail without a written plan?",
+                "setup": "Predict which planning gap is most dangerous.",
+                "ids": [], "children": [{"question": "What does a plan cover?",
+                                          "ids": [unit["id"] for unit in units], "children": []}]}
+        result = {"pyramid": tree, "ids": [unit["id"] for unit in units], "visuals": [cycle, portrait],
+                  "slides": make_slides(tree, units, [cycle, portrait])}
+        answer = ("A great product can still fail without a written plan because a plan forces clear direction, "
+                  "tests the market and secures the resources to deliver")
+        story = {"pyramid": {"answer": answer, "pillars": [
+            {"claim": "A plan turns an idea into a testable direction", "relation": "only if",
+             "parts": ["Purpose and direction are stated explicitly", "Goals and objectives make progress measurable"]},
+            {"claim": "A plan secures the resources to deliver", "relation": "requires",
+             "parts": ["Financials show funding needs", "The team defines who delivers"]},
+        ], "sources": ["B2", "B3"]}, "slides": [
+            {"kind": "explain", "title": "A business moves through predictable stages", "sources": ["B2"],
+             "blocks": [{"text": "A venture moves from seed and start-up through growth to maturity and exit."}]},
+            {"kind": "explain", "title": "The executive summary is written last", "sources": ["B3"],
+             "blocks": [{"text": "Readers see the summary first, so it is written once every section is settled."}]},
+        ]}
+        stats = {}
+        with patch("app.slide_orchestration.llm.ask_json", return_value=story):
+            scenes, _ = compose(result, "teaching", stats)
+        self.assertEqual([scene["role"] for scene in scenes], ["opening", "explain", "explain", "argument"])
+        self.assertEqual(scenes[0]["title"], tree["question"])
+        self.assertEqual(scenes[0]["setup"], tree["setup"])
+        # The labelled cycle diagram returns to its slide; the unlabelled portrait does not decorate the lesson.
+        self.assertEqual([image["id"] for image in scenes[1]["images"]], ["S1.2"])
+        self.assertEqual(scenes[2]["images"], [])
+        # Long claims end at a complete clause instead of an ellipsis.
+        self.assertEqual(scenes[-1]["title"], "A great product can still fail without a written plan")
+        self.assertEqual([block["text"] for block in scenes[-1]["authored_blocks"]],
+                         ["A plan turns an idea into a testable direction", "A plan secures the resources to deliver"])
+        self.assertEqual(stats["authored_slides"], 3)
+        cards = lesson_cards(scenes)
+        self.assertEqual(cards[0]["kind"], "opening")
+        payload, quality = render_composition(result, scenes)
+        deck = list(Presentation(BytesIO(payload)).slides)
+        self.assertEqual(len(deck), 4)
+        self.assertEqual(quality["images_embedded"], 1)
+        self.assertEqual(quality["pyramid_maps"], 1)
+        visible = " ".join(shape.text for slide in deck for shape in slide.shapes if shape.has_text_frame)
+        self.assertIn("Predict which planning gap is most dangerous.", visible)
+        self.assertNotIn("…", visible)
